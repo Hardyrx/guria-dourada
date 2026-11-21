@@ -125,6 +125,11 @@ h2{font-family:var(--serif);font-size:36px;line-height:1.1;font-weight:600;lette
 .campo label{display:block;font-size:14px;color:var(--muted);margin:0 4px 6px}
 .campo input{width:100%;border:0;border-radius:12px;padding:14px 16px;font-size:17px;background:#fff;box-shadow:inset 0 0 0 1px var(--hair);transition:box-shadow .2s var(--ease)}
 .campo input:focus{outline:none;box-shadow:inset 0 0 0 2px var(--gold)}
+.pix{display:grid;gap:6px;justify-items:center;background:var(--card,#fff);border-radius:18px;padding:20px 18px;margin:18px auto 4px;max-width:420px;text-align:center}
+.pix span{font-size:14px;color:var(--muted)}
+.pix strong{font-family:var(--serif);font-size:32px;font-weight:600}
+.pix small{font-size:13px;color:var(--muted);line-height:1.45}
+.pix code{font-family:inherit;font-size:17px;font-weight:600;background:#F6EFE0;color:#5C4317;border-radius:10px;padding:8px 12px;word-break:break-all;user-select:all}
 .nota{font-size:14px;color:var(--muted);margin:16px 4px 0;line-height:1.5}
 .erro{color:var(--erro);font-size:15px;margin:12px 4px 0;min-height:1em}
 
@@ -152,7 +157,7 @@ h2{font-family:var(--serif);font-size:36px;line-height:1.1;font-weight:600;lette
 .cod b{color:var(--ink);font-weight:600;letter-spacing:.04em}
 .acoes{display:grid;gap:6px;max-width:320px;margin:0 auto}
 .acoes .btn{text-decoration:none;display:block}
-.acoes .btn.claro{background:#fff;color:var(--ink);box-shadow:inset 0 0 0 1px var(--hair)}
+.pix .btn.claro,.acoes .btn.claro{background:#fff;color:var(--ink);box-shadow:inset 0 0 0 1px var(--hair)}
 
 /* Carregando */
 .esq{height:62px;background:#fff;position:relative;overflow:hidden}
@@ -274,7 +279,7 @@ async function iniciar() {
   const vistos = new Set();
   servicos = (data.servicos || []).map(s => {
     const l = limparNome(s.nome);
-    return { id: s.id, nome: l.nome, pacote: l.pacote, preco: +s.preco || 0, dur: +s.dur || 60, cat: s.cat || categoria(s.nome) };
+    return { id: s.id, nome: l.nome, pacote: l.pacote, preco: +s.preco || 0, dur: +s.dur || 60, cat: s.cat || categoria(s.nome), sinal: s.sinal === true };
   }).filter(s => { const k = s.nome.toLowerCase() + '|' + s.preco; if (vistos.has(k)) return false; vistos.add(k); return true; })
     .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
   if (cfg.abre && cfg.fecha) $('#horario').textContent = `Aberto das ${cfg.abre.replace(':00', 'h')} às ${cfg.fecha.replace(':00', 'h')}`;
@@ -286,6 +291,8 @@ function falha(msg) { app.innerHTML = `<div class="vazio">${esc(msg)}<br><br><bu
 const durTotal = () => sel.servs.reduce((t, s) => t + s.dur, 0) || 60;
 const precoTotal = () => sel.servs.reduce((t, s) => t + s.preco, 0);
 const temAvaliacao = () => sel.servs.some(s => !s.preco);
+/* Sinal por Pix: só nos serviços que o salão marcou, com a porcentagem do painel */
+const sinalTotal = () => cfg.sinal && +cfg.sinal.pct > 0 ? sel.servs.filter(s => s.sinal).reduce((t, s) => t + Math.round(s.preco * +cfg.sinal.pct) / 100, 0) : 0;
 const fechado = data => (cfg.fechado || []).includes(new Date(data + 'T12:00').getDay());
 
 function livres(data, profId, d) {
@@ -401,13 +408,14 @@ function telaDados() {
       <div class="linha"><span>Profissional</span><span>${esc(sel.prof?.nome || 'Primeira disponível')}</span></div>
       <div class="linha"><span>Quando</span><span>${quando()}</span></div>
       <div class="linha"><span>Duração</span><span>${dur(durTotal())}</span></div>
-      <div class="linha total"><span>Total</span><span>${totalTxt()}</span></div></div>
+      <div class="linha total"><span>Total</span><span>${totalTxt()}</span></div>
+      ${sinalTotal() ? `<div class="linha"><span>Sinal para reservar (Pix)</span><span>${brl(sinalTotal())}</span></div>` : ''}</div>
     <div class="form">
       <div class="campo"><label for="fNome">Nome completo</label><input id="fNome" value="${esc(form.nome)}" autocomplete="name"></div>
       <div class="campo"><label for="fTel">WhatsApp</label><input id="fTel" value="${esc(form.tel)}" placeholder="(51) 99999-9999" type="tel" inputmode="numeric" autocomplete="tel-national"></div>
       <div class="campo"><label for="fNiver">Aniversário, opcional. Tem presente no seu mês.</label><input id="fNiver" value="${esc(form.niverTxt ?? isoParaBR(form.niver))}" placeholder="DD/MM/AAAA" inputmode="numeric" autocomplete="bday" maxlength="10"></div>
     </div>
-    <p class="nota">O horário fica reservado depois que confirmamos pelo WhatsApp.</p>
+    <p class="nota">${sinalTotal() ? `Este serviço pede um sinal de <b>${brl(sinalTotal())}</b> por Pix, descontado no dia. A chave aparece depois que você enviar o pedido, e o horário fica garantido quando o sinal cair.` : 'O horário fica reservado depois que confirmamos pelo WhatsApp.'}</p>
     <div class="erro" id="err"></div>`;
   const n = $('#fNome'), t = $('#fTel'), b = $('#fNiver');
   n.oninput = () => { form.nome = n.value; atualizarBarra(); };
@@ -478,8 +486,9 @@ function zapProf(agId, info) {
   const d = String(info.prof_tel || '').replace(/\D/g, '');
   if (d.length < 10) return '';
   const nome = String(info.prof_nome || '').trim().split(/\s+/)[0] || 'equipe';
-  const msg = `Olá ${nome}! Acabei de pedir um horário pelo site da Guria Dourada: ${sel.servs.map(s => s.nome).join(', ')}, ${quando().toLowerCase()}. Meu nome é ${form.nome.trim()}. Código GD-${String(agId || '').toUpperCase().slice(0, 6)}.`;
-  return `<a class="btn ouro" href="https://wa.me/${d.length <= 11 ? '55' + d : d}?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">Avisar a ${esc(nome)} no WhatsApp</a>`;
+  const sinal = +info.sinal > 0 && info.pix;
+  const msg = `Olá ${nome}! Acabei de pedir um horário pelo site da Guria Dourada: ${sel.servs.map(s => s.nome).join(', ')}, ${quando().toLowerCase()}. Meu nome é ${form.nome.trim()}. Código GD-${String(agId || '').toUpperCase().slice(0, 6)}.${sinal ? ` Vou mandar aqui o comprovante do sinal de ${brl(+info.sinal)}.` : ''}`;
+  return `<a class="btn ouro" href="https://wa.me/${d.length <= 11 ? '55' + d : d}?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">${sinal ? 'Mandar o comprovante' : `Avisar a ${esc(nome)}`} no WhatsApp</a>`;
 }
 function sucesso(agId, info = {}) {
   barra.classList.remove('on'); $('#lateral')?.remove(); document.querySelector('.wrap').style.gridTemplateColumns = '1fr';
@@ -488,8 +497,14 @@ function sucesso(agId, info = {}) {
     <h2>Pedido enviado</h2>
     <p>${quando()}.</p><p>Vamos confirmar pelo WhatsApp ${esc(form.tel)}.</p>
     <div class="cod">Código do pedido <b>GD-${esc(String(agId || '').toUpperCase().slice(0, 6))}</b></div>
+    ${+info.sinal > 0 && info.pix ? `<div class="pix"><span>Sinal para garantir o horário</span><strong>${brl(+info.sinal)}</strong>
+      <small>Chave Pix${info.pix_titular ? ` · ${esc(info.pix_titular)}` : ''}</small><code id="pixChave">${esc(info.pix)}</code>
+      <button class="btn claro" id="copiarPix">Copiar chave Pix</button>
+      <small>Pague pelo app do seu banco e mande o comprovante no WhatsApp. O valor é descontado no dia.</small></div>` : ''}
     <div class="acoes">${zapProf(agId, info)}<a class="btn ${zapProf(agId, info) ? 'claro' : ''}" href="${linkAgenda()}" target="_blank" rel="noopener">Salvar na minha agenda</a>
     <button class="btn link" onclick="location.reload()">Fazer outro pedido</button></div></div>`;
+  const cp = $('#copiarPix');
+  if (cp) cp.onclick = async () => { try { await navigator.clipboard.writeText(info.pix); cp.textContent = 'Chave copiada ✓'; } catch { const t = getSelection(), rg = document.createRange(); rg.selectNodeContents($('#pixChave')); t.removeAllRanges(); t.addRange(rg); cp.textContent = 'Selecionada: copie'; } };
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 

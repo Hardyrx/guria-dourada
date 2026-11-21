@@ -149,6 +149,7 @@ h3.dia-ganhos span:last-child{font-family:var(--font);font-size:16px;font-weight
 .acoes-topo{display:flex;gap:8px;margin:-8px 0 18px}
 .acoes-topo .btn{flex:1;justify-content:center;padding:12px}
 .at .meta.comissao{color:var(--gold);font-weight:600}
+.at .meta.sinal-falta{color:#B4560B;font-weight:600}
 .at.bloq{background:repeating-linear-gradient(135deg,#FAFAFB 0 10px,#F3F3F5 10px 20px)}
 .folha .secao{margin-top:16px}
 .folha .rot{display:block;font-size:14px;color:var(--muted);margin:0 2px 8px;font-weight:600}
@@ -308,7 +309,11 @@ function cartao(a, comData) {
   const eu = primeiro(dados.perfil?.nome), ela = primeiro(a.cliente), quandoTxt = `${SEM_LONGO[dt.getDay()].toLowerCase()}, ${dataBR(a.data)} às ${a.hora}`;
   const futuro = a.data >= hoje();
   const msgConf = `Olá ${ela}! Aqui é a ${eu}, da Guria Dourada. Recebi seu pedido de ${limparNome(a.servico)} para ${quandoTxt}. Está confirmado! Te espero.`;
-  const msgLivre = a.status === 'agendado' && futuro
+  const sinal = +a.sinal || 0, sinalFalta = sinal > 0 && !a.sinal_pago;
+  const diaLembrete = a.status === 'agendado' && (a.data === hoje() || a.data === addDias(hoje(), 1));
+  const msgLivre = diaLembrete
+    ? `Oi ${ela}! Aqui é a ${eu}, da Guria Dourada 💛\n\nPassando para confirmar seu horário ${a.data === hoje() ? 'hoje' : 'amanhã'} às ${a.hora}: ${limparNome(a.servico)}.\n\n${sinalFalta ? `Para garantir o horário, falta o sinal de ${brl(sinal)} no Pix.\n\n` : ''}Pode confirmar respondendo SIM? Se precisar remarcar, é só me avisar.`
+    : a.status === 'agendado' && futuro
     ? `Olá ${ela}! Aqui é a ${eu}, da Guria Dourada. Passando para lembrar do seu horário: ${quandoTxt}, ${limparNome(a.servico)}. Te espero!`
     : `Olá ${ela}! Aqui é a ${eu}, da Guria Dourada.`;
   const z = linkZap(a.tel, msgConf), zLivre = linkZap(a.tel, msgLivre);
@@ -318,15 +323,27 @@ function cartao(a, comData) {
   return `<div class="at"><div class="h">${esc(a.hora)}<small>até ${fim}</small></div><div class="corpo">
     <div class="linha-topo"><b>${esc(a.cliente || 'Cliente')}</b><span class="st ${esc(a.status)}">${ST[a.status] || esc(a.status)}</span></div>
     <div class="meta">${esc(limparNome(a.servico))}${comData ? ` · ${SEM[dt.getDay()]} ${dataBR(a.data).slice(0, 5)}` : ''}</div>
-    <div class="meta valor">${esc(valor)}</div>${comissaoDe(a) ? `<div class="meta comissao">${esc(comissaoDe(a))}</div>` : ''}</div>
-    <div class="acoes">${a.status === 'pendente' ? `<button class="btn" data-conf="${esc(a.id)}" data-zap="${esc(z)}">Confirmar</button><button class="btn perigo" data-rec="${esc(a.id)}">Recusar</button>` : ''}
-      ${temTel ? `<a class="btn zap" href="${esc(zLivre)}" target="_blank" rel="noopener">WhatsApp</a>` : ''}
+    <div class="meta valor">${esc(valor)}</div>${comissaoDe(a) ? `<div class="meta comissao">${esc(comissaoDe(a))}</div>` : ''}
+    ${sinal ? `<div class="meta ${sinalFalta ? 'sinal-falta' : 'comissao'}">💰 Sinal ${brl(sinal)} · ${sinalFalta ? 'aguardando o Pix' : 'recebido'}</div>` : ''}
+    ${diaLembrete && a.lembrete ? `<div class="meta">✓ Cliente avisada às ${esc(String(a.lembrete).slice(11, 16))}</div>` : ''}</div>
+    <div class="acoes">${sinalFalta && futuro ? `<button class="btn claro" data-sinal="${esc(a.id)}">Sinal recebido</button>` : ''}${a.status === 'pendente' ? `<button class="btn" data-conf="${esc(a.id)}" data-zap="${esc(z)}" ${sinalFalta ? 'data-sem-sinal="1"' : ''}>Confirmar</button><button class="btn perigo" data-rec="${esc(a.id)}">Recusar</button>` : ''}
+      ${temTel ? `<a class="btn zap" href="${esc(zLivre)}" target="_blank" rel="noopener" ${diaLembrete ? `data-lem="${esc(a.id)}"` : ''}>${diaLembrete ? (a.lembrete ? 'Confirmar de novo' : 'Confirmar no WhatsApp') : 'WhatsApp'}</a>` : ''}
       ${futuro && a.status === 'agendado' ? `<button class="btn claro" data-rem="${esc(a.id)}">Remarcar</button>` : ''}
       ${futuro && a.status === 'agendado' ? `<button class="btn perigo" data-des="${esc(a.id)}">Desmarcar</button>` : ''}</div>
   </div>`;
 }
 function quandoTexto(data, hora) { const d = new Date(data + 'T12:00'); return `${SEM_LONGO[d.getDay()].toLowerCase()}, ${dataBR(data)} às ${hora}`; }
 function ligarCartoes(el) {
+  el.querySelectorAll('[data-sinal]').forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    const { error } = await sb.rpc('marcar_sinal', { p_id: b.dataset.sinal });
+    if (error) { toast(semFuncao(error)); b.disabled = false; return; }
+    toast('Sinal marcado como recebido'); carregar(false);
+  });
+  el.querySelectorAll('[data-lem]').forEach(b => b.addEventListener('click', async () => {
+    const { error } = await sb.rpc('marcar_lembrete', { p_id: b.dataset.lem });
+    if (!error) setTimeout(() => carregar(false), 800);
+  }));
   el.querySelectorAll('[data-desb]').forEach(b => b.onclick = async () => {
     b.disabled = true;
     const { error } = await sb.rpc('desbloquear_horario', { p_id: b.dataset.desb });
@@ -346,6 +363,7 @@ function ligarCartoes(el) {
     toast('Horário desmarcado'); carregar(false);
   });
   el.querySelectorAll('[data-conf]').forEach(b => b.onclick = async () => {
+    if (b.dataset.semSinal && !confirm('O sinal ainda não foi marcado como recebido. Confirmar o horário mesmo assim?')) return;
     b.disabled = true;
     const zap = b.dataset.zap, janela = zap ? window.open('', '_blank') : null;
     const { error } = await sb.rpc('responder_pedido', { p_id: b.dataset.conf, p_acao: 'confirmar' });
