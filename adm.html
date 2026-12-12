@@ -893,6 +893,7 @@ function telaAgenda() {
   ${diaAgenda === hoje() ? painelLembretes(lembretes(), 4) : ''}
   <div class="barra"><button class="btn" id="ant" aria-label="Dia anterior">‹</button><button class="btn" id="hj">Hoje</button><button class="btn" id="prx" aria-label="Próximo dia">›</button>
   <input type="date" id="dia" value="${diaAgenda}"><button class="btn pri" id="novoAg">Novo agendamento</button>
+  <button class="btn" id="bloquearAg" title="Fechar a agenda de uma profissional: folga, férias ou um período">Bloquear agenda</button>
   <button class="btn" id="intervaloAg" title="Mudar o intervalo dos horários da agenda e do site">Horários de ${intervalo} em ${intervalo} min</button>
   <button class="btn" id="confirmarAg" title="Mandar a confirmação do dia para as clientes pelo WhatsApp">Confirmar clientes${(() => { const n = new Set(db.ags.filter(a => a.data === hoje() && a.status === 'agendado' && a.cli && !a.lembrete).map(a => a.cli)).size; return n ? ` (${n})` : ''; })()}</button></div>
   ${chips}<div class="rolagem">${profs.length ? g : '<div class="painel vazio">Cadastre a equipe em Cadastros para montar a agenda.</div>'}</div>`;
@@ -904,10 +905,46 @@ function telaAgenda() {
   $('#hj').onclick = () => { diaAgenda = hoje(); render(); };
   $('#dia').onchange = e => { if (e.target.value) { diaAgenda = e.target.value; render(); } };
   $('#novoAg').onclick = () => formAgendamento({ data: diaAgenda, hora: abre, prof: profs[0]?.id || todas[0]?.id });
+  $('#bloquearAg').onclick = () => bloquearAgenda(profs[0]?.id);
   $('#intervaloAg').onclick = () => editarSalao();
   $('#confirmarAg').onclick = () => abrirConfirmacoes();
   main.querySelectorAll('.slot').forEach(el => el.onclick = () => formAgendamento({ data: diaAgenda, hora: el.dataset.hora, prof: el.dataset.prof }));
   main.querySelectorAll('.ag').forEach(el => el.onclick = () => abrirAg(db.ags.find(a => a.id === el.dataset.ag)));
+}
+
+/* O dono fecha a agenda de uma profissional: um período, o dia inteiro ou vários dias (folga, férias) */
+function bloquearAgenda(profId) {
+  if (!profsAtivos().length) { toast('Cadastre a equipe em Cadastros antes de bloquear.'); return; }
+  const { abre, fecha } = db.config, dia = diaAgenda >= hoje() ? diaAgenda : hoje();
+  const f = formulario('Bloquear agenda', [
+    { k: 'prof', rot: 'Profissional', tipo: 'select', cheio: true, ops: profsAtivos().map(p => [p.id, p.nome]) },
+    { k: 'data', rot: 'Do dia', tipo: 'date' }, { k: 'ate', rot: 'Até o dia', tipo: 'date' },
+    { k: 'inteiro', rot: 'Dia inteiro', tipo: 'check', cheio: true },
+    { k: 'de', rot: 'Das', tipo: 'time' }, { k: 'fim', rot: 'Até', tipo: 'time' },
+    { k: 'obs', rot: 'Motivo (opcional)', cheio: true, ph: 'Ex.: folga, férias' }
+  ], { prof: profId, data: dia, ate: dia, inteiro: true, de: abre, fim: fecha, obs: '' }, v => {
+    const ate = v.ate || v.data, de = v.inteiro ? abre : v.de, fim = v.inteiro ? fecha : v.fim;
+    if (!v.data || !de || !fim) return 'Informe o dia e o período.';
+    if (v.data < hoje()) return 'Escolha um dia a partir de hoje.';
+    if (ate < v.data) return 'O último dia precisa ser igual ou depois do primeiro.';
+    if (ate > addDias(v.data, 60)) return 'Bloqueie no máximo 60 dias por vez.';
+    if (toMin(fim) <= toMin(de)) return 'O fim precisa ser depois do início.';
+    const novos = [];
+    for (let d = v.data; d <= ate; d = addDias(d, 1)) {
+      if ((db.config.fechado || []).includes(new Date(d + 'T12:00').getDay())) continue;
+      novos.push({ id: uid(), data: d, hora: de, dur: toMin(fim) - toMin(de), prof: v.prof, cli: '', serv: '', status: 'bloqueado', obs: v.obs.slice(0, 120) });
+    }
+    if (!novos.length) return 'O salão já está fechado nesses dias.';
+    const c = novos.map(conflito).find(Boolean);
+    if (c) return c.status === 'bloqueado' ? `Já existe um bloqueio em ${dataBR(c.data)} às ${c.hora}. Desbloqueie antes ou escolha outro período.`
+      : `${prof(v.prof).nome} tem ${cli(c.cli)?.nome || 'cliente'} em ${dataBR(c.data)} às ${c.hora}. Remarque ou cancele antes de bloquear.`;
+    db.ags.push(...novos);
+    salvar(); diaAgenda = novos[0].data; profCel = v.prof; render();
+    toast(novos.length > 1 ? `Agenda bloqueada em ${novos.length} dias` : 'Agenda bloqueada');
+  });
+  const inteiro = f.querySelector('[name=inteiro]');
+  const mostrar = () => ['de', 'fim'].forEach(k => f.querySelector(`[name=${k}]`).closest('label').style.display = inteiro.checked ? 'none' : '');
+  inteiro.onchange = mostrar; mostrar();
 }
 
 function formAgendamento(a) {
@@ -931,6 +968,7 @@ function formAgendamento(a) {
     const novo = { ...a, data: v.data, hora: v.hora, prof: v.prof, serv: v.serv, cli: cid, dur: s ? s.dur : 30, obs: v.obs, status: a.status || 'agendado' };
     if (!novo.id) novo.id = uid();
     const c = conflito(novo);
+    if (c?.status === 'bloqueado') return `A agenda de ${prof(novo.prof).nome} está bloqueada nesse período. Desbloqueie ou escolha outro horário.`;
     if (c) return `${prof(novo.prof).nome} já tem ${cli(c.cli)?.nome || 'cliente'} às ${c.hora} nesse período. Escolha outro horário ou profissional.`;
     if (edit) Object.assign(db.ags.find(x => x.id === a.id), novo); else db.ags.push(novo);
     salvar(); diaAgenda = v.data; render(); toast(edit ? 'Agendamento atualizado' : 'Agendamento criado');
