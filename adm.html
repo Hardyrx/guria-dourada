@@ -788,6 +788,26 @@ function conflito(a) {
     ini < toMin(o.hora) + (+o.dur) && toMin(o.hora) < fim);
 }
 
+/* O dono decide: horário ocupado ou bloqueado vira pergunta (encaixe), não proibição */
+function aceitaEncaixe(a) {
+  const c = conflito(a); if (!c) return true;
+  const ate = toHM(toMin(c.hora) + (+c.dur)), nome = prof(a.prof)?.nome || 'A profissional';
+  return confirm(c.status === 'bloqueado' ? `A agenda de ${nome} está bloqueada das ${c.hora} às ${ate}.\n\nAgendar às ${a.hora} mesmo assim?`
+    : `${nome} já tem ${cli(c.cli)?.nome || 'cliente'} das ${c.hora} às ${ate}.\n\nEncaixar às ${a.hora} mesmo assim?`);
+}
+/* Cards que caem nas mesmas linhas da agenda dividem a coluna, para um não cobrir o outro */
+function dividirColuna(itens) {
+  const pos = {}; let grupo = [], fim = -1;
+  const fechar = () => { const n = Math.max(0, ...grupo.map(i => pos[i.id].faixa + 1)); grupo.forEach(i => pos[i.id].n = n); grupo = []; };
+  [...itens].sort((a, b) => a.row - b.row || a.hora.localeCompare(b.hora)).forEach(i => {
+    if (i.row >= fim) { fechar(); fim = -1; }
+    const usadas = grupo.filter(g => g.row + g.span > i.row).map(g => pos[g.id].faixa);
+    let faixa = 0; while (usadas.includes(faixa)) faixa++;
+    pos[i.id] = { faixa, n: 1 }; grupo.push(i); fim = Math.max(fim, i.row + i.span);
+  });
+  fechar(); return pos;
+}
+
 /* ===== Solicitações pendentes do site ===== */
 function painelPendentes() {
   const pends = db.ags.filter(a => a.status === 'pendente').sort((a,b)=>a.data.localeCompare(b.data)||a.hora.localeCompare(b.hora));
@@ -830,10 +850,11 @@ function ligarPendentes(raiz) {
   raiz.querySelectorAll('[data-apr]').forEach(b => b.onclick = async () => {
     const a=db.ags.find(x=>x.id===b.dataset.apr); if(!a) return;
     if (sinalPendente(a) && !confirm(`O sinal de ${brl(sinalDe(a))} ainda não foi marcado como recebido. Confirmar o horário mesmo assim?`)) return;
-    const c=conflito({...a,status:'agendado'});
-    if(c){ toast(`Conflito com ${cli(c.cli)?.nome} às ${c.hora}. Recuse ou mude o horário.`); return; }
+    const encaixe = !!conflito(a);
+    if (encaixe && !aceitaEncaixe(a)) return;
     b.disabled = true;
-    const r = await responderPeloBanco(a, 'confirmar');
+    // O banco recusa horário ocupado; no encaixe autorizado o painel do dono grava direto
+    const r = encaixe ? 'local' : await responderPeloBanco(a, 'confirmar');
     if (r === 'erro') { b.disabled = false; return; }
     if (r === 'local') { a.status='agendado'; salvar(); }
     render(); toast('Horário confirmado!');
@@ -876,12 +897,15 @@ function telaAgenda() {
     g += `<div class="hora" style="grid-column:1;grid-row:${s + 2}">${meia ? '' : toHM(m)}</div>`;
     profs.forEach((p, c) => g += `<div class="slot ${meia ? 'meia' : ''}" style="grid-column:${c + 2};grid-row:${s + 2}" data-prof="${p.id}" data-hora="${toHM(m)}" title="Agendar ${toHM(m)} com ${esc(p.nome)}"></div>`);
   }
+  const linhas = a => ({ id: a.id, hora: a.hora, row: Math.floor((toMin(a.hora) - ini) / passo) + 2, span: Math.max(1, Math.ceil(a.dur / passo)) });
+  const lugar = Object.assign({}, ...profs.map(p => dividirColuna(ags.filter(a => a.prof === p.id).map(linhas))));
+  const largura = a => { const l = lugar[a.id]; return l && l.n > 1 ? `;width:calc(${100 / l.n}% - 6px);margin-left:calc(${100 * l.faixa / l.n}% + 3px);margin-right:0;box-sizing:border-box` : ''; };
   ags.forEach(a => {
     const col = profs.findIndex(p => p.id === a.prof); if (col < 0) return;
     const row = Math.floor((toMin(a.hora) - ini) / passo) + 2; if (row < 2) return;
     const span = Math.max(1, Math.ceil(a.dur / passo)), p = prof(a.prof), c = cli(a.cli), sv = serv(a.serv);
-    if (a.status === 'bloqueado') { g += `<div class="ag bloqueado" data-ag="${a.id}" style="grid-column:${col + 2};grid-row:${row} / span ${span}"><b>🔒 ${a.hora} Bloqueado</b>${esc(a.obs || '')}</div>`; return; }
-    g += `<div class="ag ${a.status}" data-ag="${a.id}" style="grid-column:${col + 2};grid-row:${row} / span ${span};background:${p.cor}14;--cor:${p.cor}">
+    if (a.status === 'bloqueado') { g += `<div class="ag bloqueado" data-ag="${a.id}" style="grid-column:${col + 2};grid-row:${row} / span ${span}${largura(a)}"><b>🔒 ${a.hora} Bloqueado</b>${esc(a.obs || '')}</div>`; return; }
+    g += `<div class="ag ${a.status}" data-ag="${a.id}" style="grid-column:${col + 2};grid-row:${row} / span ${span};background:${p.cor}14;--cor:${p.cor}${largura(a)}">
       <b>${a.hora} ${esc(c ? c.nome : 'Cliente')}${c && niverRef(c.niver) && Math.abs(niverRef(c.niver).diff) <= 7 ? ' 🎂' : ''}${c && cuponsAtivos(c.id).length ? ' 🎟️' : ''}${sinalPendente(a) ? ' 💰' : ''}${a.lembrete ? ' ✓' : ''}</b>${esc(sv ? sv.nome : '')}${a.status === 'fechado' ? '<br><span class="st">Pago</span>' : ''}</div>`;
   });
   g += `</div>`;
@@ -961,15 +985,14 @@ function formAgendamento(a) {
     { k: 'obs', rot: 'Observação', cheio: true }
   ], a, v => {
     if (!v.data || !v.hora) return 'Informe data e horário.';
-    let cid = v.cli;
-    if (cid === '__nova') { if (!v.nova) return 'Digite o nome da cliente nova.'; const c = { id: uid(), nome: v.nova, tel: v.tel, niver: v.niver, obs: '' }; db.clientes.push(c); cid = c.id; gerarCupons(); }
+    let cid = v.cli, nova = null;
+    if (cid === '__nova') { if (!v.nova) return 'Digite o nome da cliente nova.'; nova = { id: uid(), nome: v.nova, tel: v.tel, niver: v.niver, obs: '' }; cid = nova.id; }
     if (!cid) return 'Escolha a cliente.';
     const s = serv(v.serv);
     const novo = { ...a, data: v.data, hora: v.hora, prof: v.prof, serv: v.serv, cli: cid, dur: s ? s.dur : 30, obs: v.obs, status: a.status || 'agendado' };
     if (!novo.id) novo.id = uid();
-    const c = conflito(novo);
-    if (c?.status === 'bloqueado') return `A agenda de ${prof(novo.prof).nome} está bloqueada nesse período. Desbloqueie ou escolha outro horário.`;
-    if (c) return `${prof(novo.prof).nome} já tem ${cli(c.cli)?.nome || 'cliente'} às ${c.hora} nesse período. Escolha outro horário ou profissional.`;
+    if (!aceitaEncaixe(novo)) return 'Nada foi salvo. Escolha outro horário ou profissional.';
+    if (nova) { db.clientes.push(nova); gerarCupons(); }
     if (edit) Object.assign(db.ags.find(x => x.id === a.id), novo); else db.ags.push(novo);
     salvar(); diaAgenda = v.data; render(); toast(edit ? 'Agendamento atualizado' : 'Agendamento criado');
     const cc = cli(cid), agSalvo = db.ags.find(x=>x.id===novo.id);
@@ -1476,7 +1499,12 @@ function editarCad(id) {
       { k: 'nome', rot: 'Nome', cheio: true }, { k: 'preco', rot: 'Preço (R$)', tipo: 'number', step: '0.01' }, { k: 'dur', rot: 'Duração (min)', tipo: 'number' },
       { k: 'com', rot: 'Comissão específica (%). Deixe vazio para usar o padrão de cada profissional', tipo: 'number', step: '0.5', cheio: true },
       { k: 'sinal', rot: 'Exige sinal por Pix para reservar pelo site (porcentagem em Salão e taxas)', tipo: 'check', cheio: true }
-    ], s, v => { if (!v.nome || v.preco === '') return 'Preencha nome e preço.'; if (!v.dur) return 'Informe a duração.'; if (v.com === 0 || v.com === '') v.com = ''; else v.com = +v.com; gravar('servicos', v); }, excluir('servicos', 'este serviço'));
+    ], s, v => { if (!v.nome || v.preco === '') return 'Preencha nome e preço.'; if (!v.dur) return 'Informe a duração.'; if (v.com === 0 || v.com === '') v.com = ''; else v.com = +v.com;
+      // A duração nova vale também para os horários já marcados de hoje em diante
+      const mudar = id ? db.ags.filter(a => a.serv === id && a.data >= hoje() && ['agendado', 'pendente'].includes(a.status) && +a.dur !== +v.dur) : [];
+      mudar.forEach(a => { a.dur = v.dur; });
+      gravar('servicos', v);
+      if (mudar.length) toast(`Salvo. ${mudar.length} horário${mudar.length > 1 ? 's' : ''} já marcado${mudar.length > 1 ? 's' : ''} agora com ${v.dur} min`); }, excluir('servicos', 'este serviço'));
   }
   if (abaCad === 'produtos') {
     const p = id ? prod(id) : { nome: '', preco: '', com: '' };
