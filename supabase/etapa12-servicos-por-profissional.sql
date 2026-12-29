@@ -1,5 +1,6 @@
 -- Etapa 12: cada profissional recebe só os serviços que o dono marcou para ela (Cadastros > Equipe > Serviços).
 -- Sem marcação, continua vendo todos. Serviço fora da lista só vem se já estiver na agenda dela, com faz = false.
+-- O telefone das clientes não vai mais para o app da equipe (nem dentro da observação do pedido do site).
 begin;
 
 create or replace function public.meu_painel() returns jsonb
@@ -36,9 +37,9 @@ begin
     'agenda', coalesce((select jsonb_agg(jsonb_build_object(
                  'id', a.id, 'data', a.dados->'data', 'hora', a.dados->'hora', 'dur', a.dados->'dur',
                  'status', a.dados->'status', 'servico', s.dados->'nome', 'preco', s.dados->'preco',
-                 'cliente', c.dados->'nome', 'tel', c.dados->'tel',
+                 'cliente', c.dados->'nome',
                  'pag', v.dados->'pag', 'total', v.dados->'total',
-                 'serv', a.dados->'serv', 'obs', a.dados->'obs',
+                 'serv', a.dados->'serv', 'obs', case when a.dados->>'status' = 'bloqueado' then a.dados->'obs' end,
                  'sinal', a.dados->'sinal', 'sinal_pago', a.dados->'sinal_pago', 'lembrete', a.dados->'lembrete',
                  'minha_com', case when coalesce(v_ver, false) and v.dados is not null then
                    (select sum((cm->>'valor')::numeric) from jsonb_array_elements(coalesce(v.dados->'coms', '[]'::jsonb)) cm where cm->>'prof' = v_prof) end)

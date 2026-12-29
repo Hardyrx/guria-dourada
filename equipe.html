@@ -503,12 +503,12 @@ function abrirAgendar() {
   const dur = () => st.servs.reduce((t, x) => t + (+x.dur || 60), 0) || 60;
   const cliTel = () => st.nova ? f.querySelector('#agTel')?.value : st.cli?.tel;
   const pronto = () => (st.cli || (st.nova && f.querySelector('#agNome')?.value.trim().length >= 2 && String(f.querySelector('#agTel')?.value).replace(/\D/g, '').length >= 10)) && st.servs.length && st.dia && st.hora;
-  const botao = () => { const ok = f.querySelector('#agOk'); ok.disabled = !pronto(); ok.textContent = cliTel() ? 'Agendar e avisar' : 'Agendar'; };
+  const botao = () => { const ok = f.querySelector('#agOk'); ok.disabled = !pronto(); ok.textContent = 'Agendar'; };
   let tBusca;
   const desenharCli = () => {
     const el = f.querySelector('#agCli');
     if (st.cli) {
-      el.innerHTML = `<div class="escolhida"><span><b>${esc(st.cli.nome)}</b><small>${esc(st.cli.tel || 'sem WhatsApp')}</small></span><button class="btn claro" id="agTroca">Trocar</button></div>`;
+      el.innerHTML = `<div class="escolhida"><span><b>${esc(st.cli.nome)}</b><small>${esc(st.cli.tel || '')}</small></span><button class="btn claro" id="agTroca">Trocar</button></div>`;
       el.querySelector('#agTroca').onclick = () => { st.cli = null; desenharCli(); botao(); };
     } else if (st.nova) {
       el.innerHTML = `<input class="busca" id="agNome" placeholder="Nome da cliente" autocomplete="off"><input class="busca" id="agTel" type="tel" inputmode="numeric" placeholder="WhatsApp (51) 99999-9999">
@@ -530,7 +530,7 @@ function abrirAgendar() {
           if (inp.value.trim() !== q) return;
           if (error) { res.innerHTML = `<div class="vazio">${esc(semFuncao(error))}</div>`; return; }
           (data || []).sort((x, y) => String(x.nome || '').localeCompare(String(y.nome || ''), 'pt-BR', { sensitivity: 'base' }));
-          res.innerHTML = (data || []).map((c, i) => `<button class="res" data-i="${i}"><b>${esc(c.nome)}</b><small>${esc(c.tel || 'sem WhatsApp')}</small></button>`).join('') || '<div class="vazio">Nenhuma cliente com esse nome. Toque em "+ Cliente nova".</div>';
+          res.innerHTML = (data || []).map((c, i) => `<button class="res" data-i="${i}"><b>${esc(c.nome)}</b><small>${esc(c.tel || '')}</small></button>`).join('') || '<div class="vazio">Nenhuma cliente com esse nome. Toque em "+ Cliente nova".</div>';
           res.querySelectorAll('.res').forEach(b => b.onclick = () => { st.cli = data[+b.dataset.i]; desenharCli(); botao(); });
         }, 300);
       };
@@ -576,20 +576,13 @@ function abrirAgendar() {
     if (sit.erro) { f.querySelector('#agMsg').textContent = sit.erro; return; }
     if (sit.com && !confirm(`Você já tem ${sit.com.cliente || 'cliente'} das ${sit.com.hora} às ${toHM(toMin(sit.com.hora) + (+sit.com.dur || 60))}.\n\nEncaixar às ${st.hora} mesmo assim?`)) return;
     const novaNome = st.nova ? f.querySelector('#agNome').value.trim() : '', novaTel = st.nova ? f.querySelector('#agTel').value.trim() : '';
-    const nome = st.cli?.nome || novaNome, diaF = st.dia, horaF = st.hora, servs = st.servs.map(x => x.id);
-    const nomesServ = st.servs.map(x => limparNome(x.nome)).join(', ');
+    const diaF = st.dia, horaF = st.hora, servs = st.servs.map(x => x.id);
     f.querySelector('.folha').style.pointerEvents = 'none'; ok.disabled = true; ok.textContent = 'Salvando...';
-    // o telefone completo só chega depois de agendar: a busca mostra apenas o final do número
-    const zapDe = tel => linkZap(tel, `Olá ${primeiro(nome)}! Aqui é a ${primeiro(dados.perfil?.nome)}, da Guria Dourada. Seu horário de ${nomesServ} está marcado para ${quandoTexto(diaF, horaF)}. Te espero!`);
-    const janela = (st.cli ? st.cli.tem_tel ?? st.cli.tel : novaTel) ? window.open('', '_blank') : null;
-    const { data: feito, error } = await sb.rpc('agendar_pela_equipe', { p_cli: st.cli?.id || null, p_nome: novaNome, p_tel: novaTel, p_data: diaF, p_hora: horaF, p_servs: servs, ...(sit.com ? { p_encaixe: true } : {}) });
+    const { error } = await sb.rpc('agendar_pela_equipe', { p_cli: st.cli?.id || null, p_nome: novaNome, p_tel: novaTel, p_data: diaF, p_hora: horaF, p_servs: servs, ...(sit.com ? { p_encaixe: true } : {}) });
     if (error) {
-      if (janela) janela.close();
       f.querySelector('#agMsg').textContent = semFuncao(error);
       f.querySelector('.folha').style.pointerEvents = ''; botao(); return;
     }
-    const z = zapDe(feito?.tel || novaTel);
-    if (janela) { if (z) janela.location = z; else janela.close(); }
     f.remove(); toast('Cliente agendada'); dia = diaF; carregar(false);
   };
 }
