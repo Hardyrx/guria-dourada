@@ -1340,13 +1340,16 @@ function telaCadastros() {
     <p>Taxas: ${Object.entries(PAGS).map(([k, l]) => `${l} ${c.taxas[k]}%`).join(' · ')}</p>
     <p>Taxa do cartão ${c.descontaTaxa ? '<b>é descontada</b>' : '<b>não é descontada</b>'} antes de calcular a comissão.</p>
     <p>Dias fechados no site: <b>${(c.fechado || []).length ? c.fechado.map(i => DIAS_SEMANA[i]).join(', ') : 'nenhum'}</b></p>
-    <button class="btn pri" id="edSalao">Editar</button></div>`; }
+    <button class="btn pri" id="edSalao">Editar</button></div>
+    <div class="painel" style="margin-top:16px"><p><b>Segurança</b></p><p>Troque a sua senha se alguém mais souber dela. Os outros aparelhos conectados na sua conta são desconectados.</p>
+    <button class="btn" id="trocaSenha">Trocar minha senha</button></div>`; }
   main.innerHTML = `<h1>Cadastros</h1><p class="sub">Equipe, serviços, produtos e regras de comissão.</p>
   <div class="abas">${Object.entries(abas).map(([k, l]) => `<button data-aba="${k}" class="${k === abaCad ? 'on' : ''}">${l}</button>`).join('')}</div>${corpo}`;
   main.querySelectorAll('[data-aba]').forEach(b => b.onclick = () => { abaCad = b.dataset.aba; render(); });
   const novo = $('#novoCad'); if (novo) novo.onclick = () => editarCad(null);
   main.querySelectorAll('[data-ed]').forEach(b => b.onclick = () => editarCad(b.dataset.ed));
   const es = $('#edSalao'); if (es) es.onclick = editarSalao;
+  const ts = $('#trocaSenha'); if (ts) ts.onclick = trocarMinhaSenha;
   main.querySelectorAll('[data-acesso]').forEach(b => b.onclick = () => abrirAcesso(b.dataset.acesso));
   if (abaCad === 'equipe' && !acessos) carregarAcessos();
 }
@@ -1375,6 +1378,40 @@ async function chamarAcesso(corpo) {
 }
 function msgCredenciais(p, r) {
   return `Olá ${p.nome.split(' ')[0]}! Este é o seu acesso à agenda da Guria Dourada.\n\nEndereço: ${location.origin}/equipe\nE-mail: ${r.email}\nSenha: ${r.senha}\n\nLá você vê seus horários, confirma os pedidos do site e coloca sua foto.`;
+}
+/* O dono troca a própria senha: confere a atual, salva a nova e desconecta os outros aparelhos */
+function trocarMinhaSenha() {
+  const f = modal(`<h2>Trocar minha senha</h2><form id="tsForm"><div class="campos">
+      <label class="cheio">Senha atual<input id="tsAtual" type="password" autocomplete="current-password" required></label>
+      <label class="cheio">Nova senha (8 letras ou números, no mínimo)<input id="tsNova" type="password" autocomplete="new-password" minlength="8" required></label>
+      <label class="cheio">Repita a nova senha<input id="tsRep" type="password" autocomplete="new-password" required></label>
+      <label class="check cheio"><input id="tsVer" type="checkbox">Mostrar as senhas</label></div>
+    <p id="tsMsg" role="alert" style="color:var(--alerta);font-size:14px;min-height:20px;margin:12px 0 0"></p>
+    <div class="acoes"><button type="button" class="btn" id="tsCanc">Cancelar</button><button class="btn pri" id="tsOk">Trocar senha</button></div></form>`);
+  const q = id => f.querySelector(id), msg = t => { q('#tsMsg').textContent = t; };
+  q('#tsCanc').onclick = () => f.remove();
+  q('#tsVer').onchange = () => ['#tsAtual', '#tsNova', '#tsRep'].forEach(i => { q(i).type = q('#tsVer').checked ? 'text' : 'password'; });
+  q('#tsForm').onsubmit = async ev => {
+    ev.preventDefault();
+    const atual = q('#tsAtual').value, nova = q('#tsNova').value;
+    if (nova.length < 8) return msg('A nova senha precisa de pelo menos 8 letras ou números.');
+    if (nova !== q('#tsRep').value) return msg('As duas senhas novas não estão iguais.');
+    if (nova === atual) return msg('A nova senha precisa ser diferente da atual.');
+    const ok = q('#tsOk'); ok.disabled = true; msg('');
+    const parar = t => { ok.disabled = false; msg(t); };
+    try {
+      const { data: ses } = await sb.auth.getSession(), email = ses.session?.user?.email;
+      if (!email) return parar('Sua sessão expirou. Saia e entre de novo.');
+      const { error: e1 } = await sb.auth.signInWithPassword({ email, password: atual });
+      if (e1) return parar(/Invalid login/i.test(e1.message) ? 'A senha atual está incorreta.' : 'Não consegui conferir a senha atual. Confira a internet e tente de novo.');
+      const { error: e2 } = await sb.auth.updateUser({ password: nova });
+      if (e2) return parar(/weak|pwned|leaked|at least|should contain/i.test(e2.message) ? 'Essa senha é fraca. Use uma mais longa, com letras e números.' : /different/i.test(e2.message) ? 'A nova senha precisa ser diferente da atual.' : 'Não consegui trocar a senha. Tente de novo.');
+      const { error: e3 } = await sb.auth.signOut({ scope: 'others' });
+      f.remove();
+      if (e3) alert('Senha trocada. Só não consegui desconectar os outros aparelhos: toque em Sair e entre de novo com a senha nova.');
+      else toast('Senha trocada. Os outros aparelhos foram desconectados.');
+    } catch (e) { parar('Não consegui trocar a senha. Confira a internet e tente de novo.'); }
+  };
 }
 function abrirAcesso(id) {
   const p = prof(id); if (!p) return;
