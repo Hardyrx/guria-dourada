@@ -293,6 +293,8 @@ function render() {
   else scrollTo(0, rolagem);
 }
 
+/* Só os serviços que ela faz (o dono escolhe no painel). Os outros vêm apenas para calcular horários já marcados. */
+const meusServs = () => (dados.servicos || []).filter(x => x.faz !== false);
 function comissaoDe(a) {
   if (!dados.ver_comissao) return '';
   if (a.minha_com != null) return `Sua comissão: ${brl(a.minha_com)}`;
@@ -313,11 +315,8 @@ function cartao(a, comData) {
   const msgConf = `Olá ${ela}! Aqui é a ${eu}, da Guria Dourada. Recebi seu pedido de ${limparNome(a.servico)} para ${quandoTxt}. Está confirmado! Te espero.`;
   const sinal = +a.sinal || 0, sinalFalta = sinal > 0 && !a.sinal_pago;
   const diaLembrete = a.status === 'agendado' && (a.data === hoje() || a.data === addDias(hoje(), 1));
-  const msgLivre = diaLembrete
-    ? `Oi ${ela}! Aqui é a ${eu}, da Guria Dourada 💛\n\nPassando para confirmar seu horário ${a.data === hoje() ? 'hoje' : 'amanhã'} às ${a.hora}: ${limparNome(a.servico)}.\n\n${sinalFalta ? `Para garantir o horário, falta o sinal de ${brl(sinal)} no Pix.\n\n` : ''}Pode confirmar respondendo SIM? Se precisar remarcar, é só me avisar.`
-    : a.status === 'agendado' && futuro
-    ? `Olá ${ela}! Aqui é a ${eu}, da Guria Dourada. Passando para lembrar do seu horário: ${quandoTxt}, ${limparNome(a.servico)}. Te espero!`
-    : `Olá ${ela}! Aqui é a ${eu}, da Guria Dourada.`;
+  // o lembrete do dia sai do WhatsApp do salão, pelo painel do dono
+  const msgLivre = `Olá ${ela}! Aqui é a ${eu}, da Guria Dourada.`;
   const z = linkZap(a.tel, msgConf), zLivre = linkZap(a.tel, msgLivre);
   const temTel = !!zLivre;
   const PAG = { dinheiro: 'em dinheiro', pix: 'no Pix', debito: 'no débito', credito: 'no crédito' };
@@ -327,9 +326,9 @@ function cartao(a, comData) {
     <div class="meta">${esc(limparNome(a.servico))}${comData ? ` · ${SEM[dt.getDay()]} ${dataBR(a.data).slice(0, 5)}` : ''}</div>
     <div class="meta valor">${esc(valor)}</div>${comissaoDe(a) ? `<div class="meta comissao">${esc(comissaoDe(a))}</div>` : ''}
     ${sinal ? `<div class="meta ${sinalFalta ? 'sinal-falta' : 'comissao'}">💰 Sinal ${brl(sinal)} · ${sinalFalta ? 'aguardando o Pix' : 'recebido'}</div>` : ''}
-    ${diaLembrete && a.lembrete ? `<div class="meta">✓ Cliente avisada às ${esc(String(a.lembrete).slice(11, 16))}</div>` : ''}</div>
+    ${diaLembrete && a.lembrete ? `<div class="meta">✓ Salão já avisou a cliente às ${esc(String(a.lembrete).slice(11, 16))}</div>` : ''}</div>
     <div class="acoes">${sinalFalta && futuro ? `<button class="btn claro" data-sinal="${esc(a.id)}">Sinal recebido</button>` : ''}${a.status === 'pendente' ? `<button class="btn" data-conf="${esc(a.id)}" data-zap="${esc(z)}" ${sinalFalta ? 'data-sem-sinal="1"' : ''}>Confirmar</button><button class="btn perigo" data-rec="${esc(a.id)}">Recusar</button>` : ''}
-      ${temTel ? `<a class="btn zap" href="${esc(zLivre)}" target="_blank" rel="noopener" ${diaLembrete ? `data-lem="${esc(a.id)}"` : ''}>${diaLembrete ? (a.lembrete ? 'Confirmar de novo' : 'Confirmar no WhatsApp') : 'WhatsApp'}</a>` : ''}
+      ${temTel ? `<a class="btn zap" href="${esc(zLivre)}" target="_blank" rel="noopener">WhatsApp</a>` : ''}
       ${futuro && a.status === 'agendado' ? `<button class="btn claro" data-rem="${esc(a.id)}">Remarcar</button>` : ''}
       ${futuro && a.status === 'agendado' ? `<button class="btn perigo" data-des="${esc(a.id)}">Desmarcar</button>` : ''}</div>
   </div>`;
@@ -342,10 +341,6 @@ function ligarCartoes(el) {
     if (error) { toast(semFuncao(error)); b.disabled = false; return; }
     toast('Sinal marcado como recebido'); carregar(false);
   });
-  el.querySelectorAll('[data-lem]').forEach(b => b.addEventListener('click', async () => {
-    const { error } = await sb.rpc('marcar_lembrete', { p_id: b.dataset.lem });
-    if (!error) setTimeout(() => carregar(false), 800);
-  }));
   el.querySelectorAll('[data-desb]').forEach(b => b.onclick = async () => {
     b.disabled = true;
     const { error } = await sb.rpc('desbloquear_horario', { p_id: b.dataset.desb });
@@ -544,7 +539,7 @@ function abrirAgendar() {
   };
   const desenharServs = () => {
     const q = semAcento(st.buscaServ);
-    const lista = (dados.servicos || []).map(x => { const n = nomeServ(x.nome); return { ...x, nomeL: n.nome, pacote: n.pacote }; })
+    const lista = meusServs().map(x => { const n = nomeServ(x.nome); return { ...x, nomeL: n.nome, pacote: n.pacote }; })
       .filter(x => !q || semAcento(x.nomeL).includes(q) || (x.pacote && q.length >= 3 && 'pacote'.startsWith(q)) || st.servs.some(y => y.id === x.id))
       .sort((a, b) => a.nomeL.localeCompare(b.nomeL, 'pt-BR') || a.pacote - b.pacote);
     const el = f.querySelector('#agServs');
@@ -662,7 +657,7 @@ function telaPedidos() {
 }
 
 function telaServicos() {
-  const todos = (dados.servicos || []).map(x => ({ ...x, ...nomeServ(x.nome) }))
+  const todos = meusServs().map(x => ({ ...x, ...nomeServ(x.nome) }))
     .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR') || a.pacote - b.pacote);
   const item = x => `<div class="linha"><div class="txt"><b>${esc(x.nome)}</b><div class="meta">${x.pacote ? '<span class="etq">Pacote</span>' : ''}${+x.dur >= 60 ? (+x.dur / 60).toString().replace('.', ',') + ' h' : esc(x.dur) + ' min'}</div></div><span class="valor">${+x.preco ? brl(x.preco) : 'Avaliação'}</span></div>`;
   const desenhar = () => {
@@ -670,7 +665,7 @@ function telaServicos() {
     $('#listaServs').innerHTML = !l.length ? `<div class="lista"><div class="vazio">${todos.length ? 'Nenhum serviço com esse nome.' : 'Nenhum serviço cadastrado.'}</div></div>`
       : `<div class="lista">${l.map(item).join('')}</div>`;
   };
-  $('#conteudo').innerHTML = `<h1>Serviços e preços</h1><p class="sub">Tabela atual do salão. ${todos.length} serviços.</p>
+  $('#conteudo').innerHTML = `<h1>Serviços e preços</h1><p class="sub">${todos.length} ${todos.length === 1 ? 'serviço' : 'serviços'} na sua lista.</p>
     <input class="busca-serv" id="buscaServ" type="search" placeholder="Buscar serviço" autocomplete="off" value="${esc(buscaServ)}">
     <div id="listaServs"></div>`;
   $('#buscaServ').oninput = e => { buscaServ = e.target.value; desenhar(); };
