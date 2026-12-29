@@ -135,6 +135,8 @@ h3{font-family:var(--serif);font-size:24px;font-weight:600;margin:28px 4px 10px}
 .horas{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:8px}
 .hora{border-radius:12px;padding:12px 0;font-size:16px;font-weight:500;background:var(--bg);text-align:center;transition:background .2s var(--ease),color .2s var(--ease)}
 .hora.on{background:var(--black);color:#fff}
+.hora.enc{color:var(--muted);box-shadow:inset 0 0 0 1px rgba(169,128,47,.45);padding:5px 0}.hora.enc small{display:block;font-size:11px;font-weight:500}.hora.enc.on{color:#fff}
+.outra{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:10px;font-size:15px;color:var(--muted)}.outra input{font:inherit;font-size:16px;padding:10px 12px;border:0;border-radius:12px;background:var(--bg);color:inherit}
 .folha .rodape{display:flex;gap:8px;margin-top:20px}
 .folha .rodape .btn{flex:1;justify-content:center;padding:13px}
 @keyframes aparece{from{opacity:0}}
@@ -396,6 +398,23 @@ function slotsLivres(data, d, ignorarId) {
   }
   return out;
 }
+/* Situação de um horário qualquer: erro (não dá), com = cliente que já está nele (encaixe) */
+function situacao(data, hora, d) {
+  const c = dados.salao || {}, m = toMin(hora);
+  if (!c.abre || !c.fecha || (c.fechado || []).includes(new Date(data + 'T12:00').getDay())) return { erro: 'O salão não abre nesse dia.' };
+  if (m < toMin(c.abre) || m + d > toMin(c.fecha)) return { erro: `Esse atendimento não cabe no horário do salão (${c.abre} às ${c.fecha}).` };
+  if (data === hoje() && m <= minutosAgora()) return { erro: 'Esse horário já passou.' };
+  const oc = (dados.agenda || []).filter(x => x.data === data && !['cancelado', 'recusado'].includes(x.status) && m < toMin(x.hora) + (+x.dur || 60) && toMin(x.hora) < m + d);
+  if (oc.some(x => x.status === 'bloqueado')) return { erro: 'Esse horário está bloqueado. Desbloqueie antes de agendar.' };
+  return { com: oc[0] || null };
+}
+/* Todos os horários que ela pode usar no dia: livres e, marcados à parte, os de encaixe */
+function slotsComEncaixe(data, d) {
+  const c = dados.salao || {}; if (!c.abre || !c.fecha) return [];
+  const passo = Math.min(+(c.intervalo || 30), 30), out = [];
+  for (let m = toMin(c.abre); m + d <= toMin(c.fecha); m += passo) { const s = situacao(data, toHM(m), d); if (!s.erro) out.push({ h: toHM(m), enc: !!s.com }); }
+  return out;
+}
 function abrirRemarcar(a) {
   if (!a) return;
   const dias = []; for (let i = 0; i <= 60; i++) { const d = addDias(hoje(), i); dias.push({ d, n: livresDela(d, a).length }); }
@@ -538,25 +557,36 @@ function abrirAgendar() {
     });
   };
   const desenharDias = () => {
-    if (st.dia && !slotsLivres(st.dia, dur()).length) st.dia = null;
+    if (st.dia && !slotsComEncaixe(st.dia, dur()).length) st.dia = null;
     if (!st.dia) st.dia = [...Array(61).keys()].map(i => addDias(hoje(), i)).find(x => slotsLivres(x, dur()).length) || null;
-    faixaDias(f, '#agDias', x => slotsLivres(x, dur()).length > 0, st.dia, x => { st.dia = x; st.hora = null; desenharDias(); botao(); });
-    const hs = st.dia ? slotsLivres(st.dia, dur()) : [];
-    f.querySelector('#agHoras').innerHTML = hs.length ? `<div class="horas">${hs.map(h => `<button class="hora ${h === st.hora ? 'on' : ''}" data-h="${h}">${h}</button>`).join('')}</div>` : '<div class="vazio">Sem horário livre nesse dia.</div>';
-    f.querySelectorAll('#agHoras .hora').forEach(b => b.onclick = () => { st.hora = b.dataset.h; desenharDias(); botao(); });
+    if (!st.dia) st.dia = [...Array(61).keys()].map(i => addDias(hoje(), i)).find(x => slotsComEncaixe(x, dur()).length) || null;
+    faixaDias(f, '#agDias', x => slotsComEncaixe(x, dur()).length > 0, st.dia, x => { st.dia = x; st.hora = null; desenharDias(); botao(); });
+    const hs = st.dia ? slotsComEncaixe(st.dia, dur()) : [], fora = st.hora && !hs.some(x => x.h === st.hora);
+    f.querySelector('#agHoras').innerHTML = hs.length ? `<div class="horas">${hs.map(x => `<button class="hora ${x.enc ? 'enc' : ''} ${x.h === st.hora ? 'on' : ''}" data-h="${x.h}">${x.h}${x.enc ? '<small>encaixe</small>' : ''}</button>`).join('')}</div>
+      <label class="outra">Outro horário<input type="time" id="agOutra" value="${fora ? st.hora : ''}"></label>` : '<div class="vazio">Sem horário nesse dia.</div>';
+    f.querySelectorAll('#agHoras .hora').forEach(b => b.onclick = () => { st.hora = b.dataset.h; f.querySelector('#agMsg').textContent = ''; desenharDias(); botao(); });
+    const outra = f.querySelector('#agOutra');
+    if (outra) outra.oninput = () => {
+      const e = outra.value ? situacao(st.dia, outra.value, dur()).erro : '';
+      st.hora = outra.value && !e ? outra.value : null; f.querySelector('#agMsg').textContent = e || '';
+      f.querySelectorAll('#agHoras .hora').forEach(b => b.classList.toggle('on', b.dataset.h === st.hora)); botao();
+    };
   };
   f.querySelector('#agBuscaServ').oninput = e => { st.buscaServ = e.target.value; desenharServs(); };
   desenharCli(); desenharServs(); desenharDias(); botao();
   const ok = f.querySelector('#agOk');
   ok.onclick = async () => {
     if (!pronto()) return;
+    const sit = situacao(st.dia, st.hora, dur());
+    if (sit.erro) { f.querySelector('#agMsg').textContent = sit.erro; return; }
+    if (sit.com && !confirm(`Você já tem ${sit.com.cliente || 'cliente'} das ${sit.com.hora} às ${toHM(toMin(sit.com.hora) + (+sit.com.dur || 60))}.\n\nEncaixar às ${st.hora} mesmo assim?`)) return;
     const novaNome = st.nova ? f.querySelector('#agNome').value.trim() : '', novaTel = st.nova ? f.querySelector('#agTel').value.trim() : '';
     const nome = st.cli?.nome || novaNome, tel = st.cli?.tel || novaTel, diaF = st.dia, horaF = st.hora, servs = st.servs.map(x => x.id);
     const nomesServ = st.servs.map(x => limparNome(x.nome)).join(', ');
     f.querySelector('.folha').style.pointerEvents = 'none'; ok.disabled = true; ok.textContent = 'Salvando...';
     const z = linkZap(tel, `Olá ${primeiro(nome)}! Aqui é a ${primeiro(dados.perfil?.nome)}, da Guria Dourada. Seu horário de ${nomesServ} está marcado para ${quandoTexto(diaF, horaF)}. Te espero!`);
     const janela = z ? window.open('', '_blank') : null;
-    const { error } = await sb.rpc('agendar_pela_equipe', { p_cli: st.cli?.id || null, p_nome: novaNome, p_tel: novaTel, p_data: diaF, p_hora: horaF, p_servs: servs });
+    const { error } = await sb.rpc('agendar_pela_equipe', { p_cli: st.cli?.id || null, p_nome: novaNome, p_tel: novaTel, p_data: diaF, p_hora: horaF, p_servs: servs, ...(sit.com ? { p_encaixe: true } : {}) });
     if (error) {
       if (janela) janela.close();
       f.querySelector('#agMsg').textContent = semFuncao(error);
