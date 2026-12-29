@@ -523,7 +523,7 @@ function abrirAgendar() {
       el.querySelector('#agVoltaBusca').onclick = () => { st.nova = false; desenharCli(); botao(); };
       el.querySelector('#agNome').focus();
     } else {
-      el.innerHTML = `<input class="busca" id="agBusca" type="search" placeholder="Nome ou telefone da cliente" autocomplete="off"><div class="resultados" id="agRes"></div>
+      el.innerHTML = `<input class="busca" id="agBusca" type="search" placeholder="Nome ou telefone completo da cliente" autocomplete="off"><div class="resultados" id="agRes"></div>
         <button class="link" id="agNova">+ Cliente nova</button>`;
       const inp = el.querySelector('#agBusca'), res = el.querySelector('#agRes');
       inp.oninput = () => {
@@ -581,18 +581,20 @@ function abrirAgendar() {
     if (sit.erro) { f.querySelector('#agMsg').textContent = sit.erro; return; }
     if (sit.com && !confirm(`Você já tem ${sit.com.cliente || 'cliente'} das ${sit.com.hora} às ${toHM(toMin(sit.com.hora) + (+sit.com.dur || 60))}.\n\nEncaixar às ${st.hora} mesmo assim?`)) return;
     const novaNome = st.nova ? f.querySelector('#agNome').value.trim() : '', novaTel = st.nova ? f.querySelector('#agTel').value.trim() : '';
-    const nome = st.cli?.nome || novaNome, tel = st.cli?.tel || novaTel, diaF = st.dia, horaF = st.hora, servs = st.servs.map(x => x.id);
+    const nome = st.cli?.nome || novaNome, diaF = st.dia, horaF = st.hora, servs = st.servs.map(x => x.id);
     const nomesServ = st.servs.map(x => limparNome(x.nome)).join(', ');
     f.querySelector('.folha').style.pointerEvents = 'none'; ok.disabled = true; ok.textContent = 'Salvando...';
-    const z = linkZap(tel, `Olá ${primeiro(nome)}! Aqui é a ${primeiro(dados.perfil?.nome)}, da Guria Dourada. Seu horário de ${nomesServ} está marcado para ${quandoTexto(diaF, horaF)}. Te espero!`);
-    const janela = z ? window.open('', '_blank') : null;
-    const { error } = await sb.rpc('agendar_pela_equipe', { p_cli: st.cli?.id || null, p_nome: novaNome, p_tel: novaTel, p_data: diaF, p_hora: horaF, p_servs: servs, ...(sit.com ? { p_encaixe: true } : {}) });
+    // o telefone completo só chega depois de agendar: a busca mostra apenas o final do número
+    const zapDe = tel => linkZap(tel, `Olá ${primeiro(nome)}! Aqui é a ${primeiro(dados.perfil?.nome)}, da Guria Dourada. Seu horário de ${nomesServ} está marcado para ${quandoTexto(diaF, horaF)}. Te espero!`);
+    const janela = (st.cli ? st.cli.tem_tel ?? st.cli.tel : novaTel) ? window.open('', '_blank') : null;
+    const { data: feito, error } = await sb.rpc('agendar_pela_equipe', { p_cli: st.cli?.id || null, p_nome: novaNome, p_tel: novaTel, p_data: diaF, p_hora: horaF, p_servs: servs, ...(sit.com ? { p_encaixe: true } : {}) });
     if (error) {
       if (janela) janela.close();
       f.querySelector('#agMsg').textContent = semFuncao(error);
       f.querySelector('.folha').style.pointerEvents = ''; botao(); return;
     }
-    if (janela) janela.location = z;
+    const z = zapDe(feito?.tel || novaTel);
+    if (janela) { if (z) janela.location = z; else janela.close(); }
     f.remove(); toast('Cliente agendada'); dia = diaF; carregar(false);
   };
 }
