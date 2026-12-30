@@ -277,7 +277,7 @@ async function iniciar() {
   profs = (data.profs || []).sort((a, b) => (a.cadeira || 0) - (b.cadeira || 0));
   ocupados = data.ocupados || [];
   const vistos = new Set();
-  servicos = (data.servicos || []).map(s => {
+  servicos = (data.servicos || []).filter(s => profs.some(p => fazServ(p, s.id))).map(s => {
     const l = limparNome(s.nome);
     return { id: s.id, nome: l.nome, pacote: l.pacote, preco: +s.preco || 0, dur: +s.dur || 60, cat: s.cat || categoria(s.nome), sinal: s.sinal === true };
   }).filter(s => { const k = s.nome.toLowerCase() + '|' + s.preco; if (vistos.has(k)) return false; vistos.add(k); return true; })
@@ -308,10 +308,14 @@ function livres(data, profId, d) {
   return out;
 }
 function horariosDoDia(data) {
-  const d = durTotal(), ids = sel.prof ? [sel.prof.id] : profs.map(p => p.id), todos = new Set();
+  const d = durTotal(), ids = sel.prof ? [sel.prof.id] : aptas().map(p => p.id), todos = new Set();
   ids.forEach(id => livres(data, id, d).forEach(m => todos.add(m)));
   return [...todos].sort((a, b) => a - b);
 }
+
+/* Quem faz o quê: o salão marca em Cadastros > Equipe > Serviços. Sem marcação, a profissional faz tudo. */
+const fazServ = (p, id) => !(p.servs || []).length || p.servs.includes(id);
+const aptas = () => profs.filter(p => sel.servs.every(s => fazServ(p, s.id)));
 
 /* ============ Telas ============ */
 const NOMES = ['Serviços', 'Profissional', 'Data e horário', 'Seus dados'];
@@ -354,6 +358,7 @@ function telaServicos() {
     const s = servicos.find(x => x.id === b.dataset.s), i = sel.servs.findIndex(x => x.id === s.id);
     if (i >= 0) sel.servs.splice(i, 1); else sel.servs.push(s);
     sel.data = sel.hora = null;
+    if (sel.prof && !aptas().includes(sel.prof)) sel.prof = null;
     b.classList.toggle('on', i < 0); b.setAttribute('aria-pressed', i < 0);
     atualizarBarra();
   });
@@ -362,7 +367,7 @@ function telaServicos() {
 function telaProf() {
   app.innerHTML = cabecalho('Com quem você prefere?', 'Ou deixe com a gente e veja mais horários.') +
     `<div class="lista"><button class="item ${!sel.prof ? 'on' : ''}" data-p=""><span class="txt"><b>Primeira disponível</b><span class="desc">Mais opções de horário</span></span>${CHECK}</button>
-    ${profs.map(p => `<button class="item ${sel.prof?.id === p.id ? 'on' : ''}" data-p="${p.id}">${p.foto ? `<img class="foto" src="${esc(p.foto)}" alt="" loading="lazy">` : `<span class="foto ini">${esc(String(p.nome || '').charAt(0).toUpperCase())}</span>`}<span class="txt"><b>${esc(p.nome)}</b></span>${CHECK}</button>`).join('')}</div>`;
+    ${aptas().map(p => `<button class="item ${sel.prof?.id === p.id ? 'on' : ''}" data-p="${p.id}">${p.foto ? `<img class="foto" src="${esc(p.foto)}" alt="" loading="lazy">` : `<span class="foto ini">${esc(String(p.nome || '').charAt(0).toUpperCase())}</span>`}<span class="txt"><b>${esc(p.nome)}</b></span>${CHECK}</button>`).join('')}</div>`;
   app.querySelectorAll('.item').forEach(b => b.onclick = () => {
     sel.prof = b.dataset.p ? profs.find(p => p.id === b.dataset.p) : null; sel.data = sel.hora = null;
     app.querySelectorAll('.item').forEach(x => x.classList.toggle('on', x === b));
@@ -424,8 +429,9 @@ function telaDados() {
 }
 
 /* ============ Barra inferior ============ */
+const AVISO_SEPARADO = 'Esses serviços são feitos por profissionais diferentes. Faça um pedido para cada um.';
 function podeAvancar() {
-  if (passo === 1) return sel.servs.length > 0;
+  if (passo === 1) return sel.servs.length > 0 && aptas().length > 0;
   if (passo === 2) return true;
   if (passo === 3) return !!(sel.data && sel.hora);
   return form.nome.trim().length >= 2 && form.tel.replace(/\D/g, '').length >= 10;
@@ -434,6 +440,7 @@ function atualizarBarra() {
   const n = sel.servs.length;
   barra.classList.toggle('on', n > 0);
   $('#barraRes').innerHTML = n ? `<b>${totalTxt()}</b>${n} serviço${n > 1 ? 's' : ''}, ${dur(durTotal())}${passo === 3 && sel.hora ? `, ${sel.data.slice(8)}/${sel.data.slice(5, 7)} às ${sel.hora}` : ''}` : '';
+  if (n && !aptas().length) $('#barraRes').innerHTML = AVISO_SEPARADO;
   const btn = $('#barraBtn');
   btn.textContent = passo === 4 ? 'Pedir horário' : 'Continuar';
   btn.disabled = !podeAvancar();
@@ -450,7 +457,7 @@ function desenharLateral() {
     <div class="lat-linha"><span>Duração</span><span>${dur(durTotal())}</span></div>
     <div class="lat-total"><span>Total</span><span>${totalTxt()}</span></div>
     <button class="btn" id="latBtn" ${podeAvancar() ? '' : 'disabled'}>${rotulo}</button>
-    <p class="ajuda">Confirmamos pelo WhatsApp.</p>`;
+    <p class="ajuda">${aptas().length ? 'Confirmamos pelo WhatsApp.' : AVISO_SEPARADO}</p>`;
   $('#latBtn').onclick = () => $('#barraBtn').onclick();
 }
 $('#barraBtn').onclick = () => { if (!podeAvancar()) return; if (passo < 4) ir(passo + 1); else enviar(); };

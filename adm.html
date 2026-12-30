@@ -1333,6 +1333,10 @@ function telaCadastros() {
     [...db.profs].filter(p => !p.excluida).sort((a, b) => a.cadeira - b.cadeira).map(p => [p.id, [p.cadeira, `${p.foto ? `<img src="${esc(p.foto)}" alt="" style="width:28px;height:28px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:8px">` : `<span class="bola" style="background:${p.cor};color:${p.cor}"></span>`}${esc(p.nome)}`, p.comServ + '%', p.comProd + '%', p.ativo ? 'Ativa' : 'Inativa',
       `<button class="btn peq" data-servs="${p.id}">${textoServs(p)}</button>`,
       `<button class="btn peq" data-acesso="${p.id}">${textoAcesso(p.id)}</button>`]]), 'Nova profissional');
+  if (abaCad === 'equipe') {
+    const orfaos = servsAZ().filter(s => !db.profs.some(p => p.ativo && !p.excluida && (!(p.servs || []).length || p.servs.includes(s.id))));
+    corpo = `<p class="sub">Na coluna <b>Serviços</b>, marque o que cada uma faz. O site só oferece a profissional nos serviços dela. "Todos" quer dizer que ela aparece em qualquer serviço.</p>${orfaos.length ? `<div class="painel" style="margin-bottom:16px"><b>Fora do site, porque nenhuma profissional está marcada:</b> ${orfaos.map(s => esc(nomeItem(s))).join(', ')}</div>` : ''}` + corpo;
+  }
   if (abaCad === 'servicos') corpo = tabela(['Serviço', 'Preço', 'Duração', 'Comissão'],
     servsAZ().map(s => [s.id, [esc(nomeItem(s)) + (s.sinal ? ' <span class="tag">sinal</span>' : ''), brl(s.preco), s.dur + ' min', s.com === '' || s.com == null ? 'Padrão da profissional' : s.com + '% para todas']]), 'Novo serviço');
   if (abaCad === 'produtos') corpo = tabela(['Produto', 'Preço', 'Comissão'],
@@ -1389,7 +1393,7 @@ function escolherServicos(id) {
   const p = prof(id); if (!p) return;
   const todos = !(p.servs || []).length, faz = new Set(servsDe(p));
   const f = modal(`<h2>Serviços de ${esc(p.nome)}</h2>
-    <p style="color:var(--muted);font-size:14px">Marque só o que ela faz. No app dela aparecem apenas esses serviços e preços.</p>
+    <p style="color:var(--muted);font-size:14px">Marque só o que ela faz. No site, a cliente só consegue escolher essa profissional para os serviços marcados. No app dela aparecem apenas esses.</p>
     <div style="display:flex;gap:8px;margin-bottom:12px"><button class="btn peq" id="svTodos">Marcar todos</button><button class="btn peq" id="svNenhum">Desmarcar todos</button></div>
     <div style="max-height:46vh;overflow:auto;display:flex;flex-direction:column;gap:12px;padding:4px 2px">${servsAZ().map(s => `<label class="check"><input type="checkbox" value="${esc(s.id)}" ${todos || faz.has(s.id) ? 'checked' : ''}><span>${esc(nomeItem(s))}</span></label>`).join('')}</div>
     <div class="erro" id="svErro"></div>
