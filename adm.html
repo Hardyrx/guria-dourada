@@ -637,12 +637,19 @@ function pctComissao(tipo, refId, profId) {
   const pr = prod(refId); return (pr && pr.com !== null && pr.com !== '' && pr.com !== undefined) ? +pr.com : +p.comProd;
 }
 
+/* Porcentagens gravadas numa venda: ao editar, o que não mudou continua com a % e a taxa da época */
+function pctsDaVenda(v) {
+  const m = {}; let n = 0;
+  v.itens.forEach(i => (i.p2 ? [i.p1, i.p2] : [i.p1]).forEach(pid => { const c = (v.coms || [])[n++]; if (c && c.prof === pid) m[`${i.tipo}:${i.refId}:${pid}`] = +c.pct; }));
+  return m;
+}
 /* Calcula e congela a comissão da venda (mudanças futuras de % não alteram o passado) */
-function calcularVenda(v) {
+function calcularVenda(v, antes) {
+  const fixos = antes ? pctsDaVenda(antes) : {};
   const bruto = v.itens.reduce((t, i) => t + i.valor * i.qtd, 0);
   const desc = Math.min(+v.desconto || 0, bruto);
   const total = bruto - desc;
-  const taxaPct = +db.config.taxas[v.pag] || 0;
+  const taxaPct = antes && antes.pag === v.pag ? +antes.taxaPct || 0 : +db.config.taxas[v.pag] || 0;
   const taxaValor = r2(total * taxaPct / 100);
   const fatorDesc = bruto ? total / bruto : 0;
   const fatorTaxa = db.config.descontaTaxa ? (1 - taxaPct / 100) : 1;
@@ -651,7 +658,7 @@ function calcularVenda(v) {
     const base = i.valor * i.qtd * fatorDesc * fatorTaxa;
     const partes = i.p2 ? [[i.p1, +i.pct1], [i.p2, 100 - i.pct1]] : [[i.p1, 100]];
     partes.forEach(([pid, share]) => {
-      const pct = pctComissao(i.tipo, i.refId, pid);
+      const pct = fixos[`${i.tipo}:${i.refId}:${pid}`] ?? pctComissao(i.tipo, i.refId, pid);
       const b = base * share / 100;
       coms.push({ prof: pid, item: i.nome + (i.p2 ? ` (${share}%)` : ''), base: r2(b), pct, valor: r2(b * pct / 100) });
     });
@@ -1095,56 +1102,63 @@ function abrirAg(a) {
     return;
   }
   const c = cli(a.cli), s = serv(a.serv), p = prof(a.prof);
+  const vd = a.status === 'fechado' ? db.vendas.find(v => v.agId === a.id) : null;
   const f = modal(`<h2>${esc(c?.nome || 'Cliente')}</h2>
     <p>${dataBR(a.data)} às ${a.hora} com <b>${esc(p?.nome)}</b><br>${esc(s?.nome)} · ${a.dur} min · ${brl(s?.preco)}${c?.tel ? `<br>Telefone: ${esc(c.tel)}` : ''}${a.obs ? `<br>Obs: ${esc(a.obs)}` : ''}</p>
     ${c && cuponsAtivos(c.id).length ? `<p class="aviso">🎟️ Tem cupom disponível: ${cuponsAtivos(c.id).map(k => `${k.pct}% ${TIPOS[k.tipo].toLowerCase()} (${k.codigo})`).join(', ')}. Aplique ao fechar a comanda.</p>` : ''}
-    ${a.status === 'fechado' ? '<p class="aviso">Comanda já fechada. Para corrigir, exclua a venda no Caixa do dia.</p>' : ''}
+    ${a.status === 'fechado' ? `<p class="aviso">Comanda já fechada${vd ? ` em ${brl(vd.total)} (${PAGS[vd.pag]})` : ''}. Para corrigir valor, serviço, profissional ou pagamento, toque em Editar comanda.</p>` : ''}
     ${sinalDe(a) ? `<p class="aviso">💰 Sinal de ${brl(sinalDe(a))}: ${a.sinal_pago ? 'recebido. Desconte ao fechar a comanda.' : 'ainda não recebido.'}</p>` : ''}
     ${a.lembrete ? `<p style="font-size:14px;color:var(--muted)">✓ Lembrete de confirmação mandado em ${dataBR(a.lembrete.slice(0, 10))} às ${a.lembrete.slice(11, 16)}</p>` : ''}
     <div class="acoes"><button class="btn perigo esq" data-canc>Cancelar horário</button>
     ${sinalPendente(a) ? '<button class="btn" data-sinal-ok>Sinal recebido</button>' : ''}
     ${c?.tel ? `<a class="btn zap" href="${zapAg(c,a,'confirm')}" target="_blank" rel="noopener">WhatsApp confirmação</a>` : ''}
-    ${a.status !== 'fechado' ? '<button class="btn" data-edit>Editar</button><button class="btn ok" data-fechar-cmd>Fechar comanda</button>' : ''}
+    ${a.status !== 'fechado' ? '<button class="btn" data-edit>Editar</button><button class="btn ok" data-fechar-cmd>Fechar comanda</button>' : `<button class="btn" data-edit>Editar horário</button>${vd ? '<button class="btn ok" data-edit-cmd>Editar comanda</button>' : ''}`}
     <button class="btn" data-sair>Voltar</button></div>`);
   f.querySelector('[data-sair]').onclick = () => f.remove();
   f.querySelector('[data-canc]').onclick = () => { if (confirm('Cancelar este horário?')) { const a2 = db.ags.find(x => x.id === a.id); if (a2) a2.status = 'cancelado'; salvar(); f.remove(); render(); toast('Horário cancelado');
     const zl = zapAg(c, a, 'cancel'); if (zl) window.open(zl, '_blank'); } };
   const e = f.querySelector('[data-edit]'); if (e) e.onclick = () => { f.remove(); formAgendamento(a); };
   const so = f.querySelector('[data-sinal-ok]'); if (so) so.onclick = async () => { so.disabled = true; if (await marcarSinalPago(a)) { f.remove(); render(); toast('Sinal marcado como recebido'); } else so.disabled = false; };
+  const ec = f.querySelector('[data-edit-cmd]'); if (ec) ec.onclick = () => { f.remove(); comanda(null, vd); };
   const fc = f.querySelector('[data-fechar-cmd]'); if (fc) fc.onclick = () => { f.remove(); comanda(a); };
 }
 
 /* ============ Comanda (venda + divisão de comissão) ============ */
-function comanda(ag) {
+function comanda(ag, venda) {
   let itens = [];
-  if (ag) { const s = serv(ag.serv); itens.push({ key: 's:' + s.id, valor: s.preco, qtd: 1, p1: ag.prof, p2: '', pct1: 50 }); }
+  if (venda) itens = venda.itens.map(i => ({ key: `${i.tipo}:${i.refId}`, valor: i.valor, qtd: i.qtd, p1: i.p1, p2: i.p2 || '', pct1: i.pct1 ?? 50 }));
+  else if (ag) { const s = serv(ag.serv); itens.push({ key: 's:' + s.id, valor: s.preco, qtd: 1, p1: ag.prof, p2: '', pct1: 50 }); }
   else itens.push({ key: '', valor: 0, qtd: 1, p1: profsAtivos()[0]?.id, p2: '', pct1: 50 });
   const clis = [...db.clientes].sort(porCliente);
-  const opsItem = `<option value="">Escolha...</option><optgroup label="Serviços">${servsAZ().map(s => `<option value="s:${s.id}">${esc(nomeItem(s))} (${brl(s.preco)})</option>`).join('')}</optgroup>
+  // item que já saiu do cadastro continua na venda antiga
+  const antigos = venda ? venda.itens.filter(i => !(i.tipo === 's' ? serv(i.refId) : prod(i.refId))) : [];
+  const opsItem = `<option value="">Escolha...</option>${antigos.map(i => `<option value="${i.tipo}:${i.refId}">${esc(i.nome)}</option>`).join('')}<optgroup label="Serviços">${servsAZ().map(s => `<option value="s:${s.id}">${esc(nomeItem(s))} (${brl(s.preco)})</option>`).join('')}</optgroup>
     <optgroup label="Produtos">${prodsAZ().map(p => `<option value="p:${p.id}">${esc(nomeItem(p))} (${brl(p.preco)})</option>`).join('')}</optgroup>`;
-  const opsProf = (sel, vazio) => (vazio ? `<option value="">Ninguém</option>` : '') + profsAtivos().map(p => `<option value="${p.id}" ${p.id === sel ? 'selected' : ''}>${esc(p.nome)}</option>`).join('');
+  const opsProf = (sel, vazio) => (vazio ? `<option value="">Ninguém</option>` : '') + db.profs.filter(p => p.ativo || (sel && p.id === sel)).sort((a, b) => a.cadeira - b.cadeira).map(p => `<option value="${p.id}" ${p.id === sel ? 'selected' : ''}>${esc(p.nome)}</option>`).join('');
 
-  const f = modal(`<h2>${ag ? 'Fechar comanda' : 'Nova venda'}</h2>
-    <div class="campos"><label>Cliente<select id="cCli"><option value="">Sem cadastro</option>${clis.map(c => `<option value="${c.id}" ${ag && ag.cli === c.id ? 'selected' : ''}>${esc(c.nome)}</option>`).join('')}</select></label>
-    <label>Data<input type="date" id="cData" value="${ag ? ag.data : diaCaixa}"></label></div>
+  const f = modal(`<h2>${venda ? 'Editar comanda' : ag ? 'Fechar comanda' : 'Nova venda'}</h2>
+    <div class="campos"><label>Cliente<select id="cCli"><option value="">Sem cadastro</option>${clis.map(c => `<option value="${c.id}" ${(venda || ag)?.cli === c.id ? 'selected' : ''}>${esc(c.nome)}</option>`).join('')}</select></label>
+    <label>Data<input type="date" id="cData" value="${venda ? venda.data : ag ? ag.data : diaCaixa}"></label></div>
     <div class="cupons" id="cupons"></div>
     <div id="itens"></div>
     <div class="barra" style="margin-top:10px"><button class="btn peq" id="addItem">+ Adicionar serviço ou produto</button></div>
-    <div class="campos"><label>Desconto (R$)<input type="number" id="cDesc" step="0.01" value="0"></label>
-    <label>Pagamento<select id="cPag">${Object.entries(PAGS).map(([k, l]) => `<option value="${k}">${l} (taxa ${db.config.taxas[k]}%)</option>`).join('')}</select></label></div>
+    <div class="campos"><label>Desconto (R$)<input type="number" id="cDesc" step="0.01" value="${venda ? +venda.desconto || 0 : 0}"></label>
+    <label>Pagamento<select id="cPag">${Object.entries(PAGS).map(([k, l]) => `<option value="${k}" ${venda?.pag === k ? 'selected' : ''}>${l} (taxa ${db.config.taxas[k]}%)</option>`).join('')}</select></label></div>
     <div class="previa" id="previa"></div><div class="erro"></div>
-    <div class="acoes"><button class="btn" data-sair>Cancelar</button><button class="btn ok" data-ok>Confirmar pagamento</button></div>`, true);
+    <div class="acoes"><button class="btn" data-sair>Cancelar</button><button class="btn ok" data-ok>${venda ? 'Salvar alterações' : 'Confirmar pagamento'}</button></div>`, true);
 
   const montar = () => ({
-    id: uid(), data: f.querySelector('#cData').value, hora: toHM(new Date().getHours() * 60 + new Date().getMinutes()),
-    cli: f.querySelector('#cCli').value, desconto: +f.querySelector('#cDesc').value || 0, pag: f.querySelector('#cPag').value, agId: ag ? ag.id : null,
-    itens: itens.filter(i => i.key).map(i => { const [tipo, refId] = i.key.split(':'); const o = tipo === 's' ? serv(refId) : prod(refId);
+    id: venda ? venda.id : uid(), data: f.querySelector('#cData').value, hora: venda ? venda.hora : toHM(new Date().getHours() * 60 + new Date().getMinutes()),
+    cli: f.querySelector('#cCli').value, desconto: +f.querySelector('#cDesc').value || 0, pag: f.querySelector('#cPag').value, agId: venda ? venda.agId ?? null : ag ? ag.id : null,
+    itens: itens.filter(i => i.key).map(i => { const [tipo, refId] = i.key.split(':'); const o = (tipo === 's' ? serv(refId) : prod(refId)) || antigos.find(x => x.tipo === tipo && x.refId === refId);
       return { tipo, refId, nome: o.nome, valor: +i.valor, qtd: +i.qtd || 1, p1: i.p1, p2: i.p2 && i.p2 !== i.p1 ? i.p2 : '', pct1: Math.min(100, Math.max(0, +i.pct1 || 0)) }; })
   });
 
-  let cupomSel = null;
+  const cupomDaVenda = venda?.cupom ? db.cupons.find(k => k.id === venda.cupom) || null : null;
+  let cupomSel = cupomDaVenda;
   function desenharCupons() {
     const cid = f.querySelector('#cCli').value, ks = cid ? cuponsAtivos(cid) : [];
+    if (cupomDaVenda && cupomDaVenda.cli === cid && !ks.includes(cupomDaVenda)) ks.unshift(cupomDaVenda);
     if (cupomSel && !ks.includes(cupomSel)) { cupomSel = null; f.querySelector('#cDesc').value = 0; }
     f.querySelector('#cupons').innerHTML = ks.length ? '<span style="font-size:13px;color:var(--muted);align-self:center">Cupons da cliente:</span>' + ks.map(k => `<button type="button" class="cupom ${cupomSel === k ? 'on' : ''}" data-cp="${k.id}">${cupomSel === k ? '✓ ' : ''}${k.pct}% ${TIPOS[k.tipo]} · ${k.codigo}</button>`).join('') : '';
     f.querySelectorAll('[data-cp]').forEach(b => b.onclick = () => { const k = ks.find(x => x.id === b.dataset.cp); cupomSel = cupomSel === k ? null : k; if (!cupomSel) f.querySelector('#cDesc').value = 0; desenharCupons(); previa(); });
@@ -1153,7 +1167,7 @@ function comanda(ag) {
     if (cupomSel) { const b = itens.filter(i => i.key).reduce((t, i) => t + (+i.valor) * (+i.qtd || 1), 0); f.querySelector('#cDesc').value = r2(b * cupomSel.pct / 100); }
     const v = montar();
     if (!v.itens.length) { f.querySelector('#previa').innerHTML = 'Adicione pelo menos um item.'; return; }
-    calcularVenda(v);
+    calcularVenda(v, venda);
     const porProf = {};
     v.coms.forEach(c => porProf[c.prof] = (porProf[c.prof] || 0) + c.valor);
     const totCom = Object.values(porProf).reduce((a, b) => a + b, 0);
@@ -1181,7 +1195,7 @@ function comanda(ag) {
       row.querySelectorAll('[data-f]').forEach(el => {
         el.oninput = el.onchange = () => {
           const k = el.dataset.f; i[k] = el.value;
-          if (k === 'key' && el.value) { const [t, id] = el.value.split(':'); i.valor = (t === 's' ? serv(id) : prod(id)).preco; desenhar(); return; }
+          if (k === 'key' && el.value) { const [t, id] = el.value.split(':'); const o = t === 's' ? serv(id) : prod(id); if (o) i.valor = o.preco; desenhar(); return; }
           if (k === 'p2' || k === 'p1') { desenhar(); return; }
           if (k === 'pct1') row.querySelector('.resto').textContent = 100 - Math.min(100, Math.max(0, +el.value || 0));
           previa();
@@ -1200,6 +1214,16 @@ function comanda(ag) {
     const v = montar();
     if (!v.itens.length) { f.querySelector('.erro').textContent = 'Adicione pelo menos um serviço ou produto.'; return; }
     if (v.itens.some(i => i.valor < 0)) { f.querySelector('.erro').textContent = 'Valor não pode ser negativo.'; return; }
+    if (!v.data) { f.querySelector('.erro').textContent = 'Informe a data.'; return; }
+    if (venda) {
+      const n = db.vendas.findIndex(x => x.id === venda.id);
+      if (n < 0) { f.querySelector('.erro').textContent = 'Esta venda foi excluída em outro aparelho.'; return; }
+      if (venda.cupom && venda.cupom !== cupomSel?.id) { const k1 = db.cupons.find(x => x.id === venda.cupom); if (k1) { k1.usado = false; delete k1.vendaId; } }
+      if (cupomSel) { const k2 = db.cupons.find(x => x.id === cupomSel.id); v.cupom = cupomSel.id; if (k2) { k2.usado = true; k2.vendaId = v.id; } }
+      db.vendas[n] = calcularVenda(v, venda);
+      gerarCupons(); salvar(); f.remove(); render(); toast(`Comanda atualizada: ${brl(v.total)}`);
+      return;
+    }
     if (cupomSel) { const k2 = db.cupons.find(x => x.id === cupomSel.id); v.cupom = cupomSel.id; if (k2) { k2.usado = true; k2.vendaId = v.id; } }
     db.vendas.push(calcularVenda(v));
     if (ag) { const a2 = db.ags.find(x => x.id === ag.id); if (a2) a2.status = 'fechado'; }
@@ -1226,9 +1250,10 @@ function telaCaixa() {
   ${vs.map(v => `<tr><td>${v.hora}</td><td>${esc(cli(v.cli)?.nome || 'Sem cadastro')}</td>
   <td>${v.itens.map(i => `${esc(i.nome)} <span style="color:var(--muted)">(${esc(prof(i.p1)?.nome)}${i.p2 ? ' + ' + esc(prof(i.p2)?.nome) : ''})</span>`).join('<br>')}</td>
   <td>${PAGS[v.pag]}</td><td class="num">${brl(v.total)}${v.desconto ? `<br><small style="color:var(--muted)">desc. ${brl(v.desconto)}</small>` : ''}</td>
-  <td><button class="btn peq perigo" data-del="${v.id}">Excluir</button></td></tr>`).join('')}</tbody></table>` : '<div class="vazio">Nenhuma venda neste dia. Feche uma comanda pela Agenda ou registre uma venda avulsa.</div>'}</div>`;
+  <td><button class="btn peq" data-edv="${v.id}">Editar</button> <button class="btn peq perigo" data-del="${v.id}">Excluir</button></td></tr>`).join('')}</tbody></table>` : '<div class="vazio">Nenhuma venda neste dia. Feche uma comanda pela Agenda ou registre uma venda avulsa.</div>'}</div>`;
   $('#dc').onchange = e => { if (e.target.value) { diaCaixa = e.target.value; render(); } };
   $('#nv').onclick = () => comanda(null);
+  main.querySelectorAll('[data-edv]').forEach(b => b.onclick = () => { const v = db.vendas.find(x => x.id === b.dataset.edv); if (v) comanda(null, v); });
   main.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
     const v = db.vendas.find(x => x.id === b.dataset.del);
     if (!confirm(`Excluir a venda de ${brl(v.total)}? A comissão dela some do relatório.`)) return;
