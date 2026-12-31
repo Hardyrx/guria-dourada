@@ -224,7 +224,7 @@ function linkZap(tel, msg) { const d = String(tel || '').replace(/\D/g, ''); if 
 function zapSalao(texto) {
   const c = dados?.salao?.contato || {}, so = t => String(t || '').replace(/\D/g, '').slice(-10);
   if (!so(c.tel) || so(c.tel) === so(dados.perfil?.tel)) return ''; // sem contato, ou é ela mesma
-  return linkZap(c.tel, `Oi ${primeiro(c.nome) || 'equipe'}! Aqui é ${primeiro(dados.perfil?.nome)}. ${texto} Pode avisar a cliente?`);
+  return linkZap(c.tel, `Oi ${primeiro(c.nome) || 'equipe'}! Aqui é ${primeiro(dados.perfil?.nome).replace(/[^\p{L}]+$/u, '')}. ${texto} Pode avisar a cliente?`);
 }
 const nomeContato = () => primeiro(dados?.salao?.contato?.nome) || 'o salão';
 function mascaraTel(v) { const d = v.replace(/\D/g, '').slice(0, 11); if (d.length <= 2) return d.length ? `(${d}` : ''; if (d.length <= 6) return `(${d.slice(0, 2)}) ${d.slice(2)}`; if (d.length <= 10) return `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`; return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`; }
