@@ -985,6 +985,7 @@ function formAgendamento(a) {
     { k: 'data', rot: 'Data', tipo: 'date' }, { k: 'hora', rot: 'Horário', tipo: 'time' },
     { k: 'prof', rot: 'Profissional', tipo: 'select', ops: profsAtivos().map(p => [p.id, `${p.nome} (cadeira ${p.cadeira})`]) },
     { k: 'serv', rot: 'Serviço', tipo: 'select', ops: servsAZ().map(s => [s.id, `${nomeItem(s)} · ${s.dur} min`]) },
+    { k: 'dur', rot: 'Duração deste atendimento (min)', tipo: 'number' },
     { k: 'cli', rot: 'Cliente', tipo: 'select', ops: [['', 'Selecione...'], ['__nova', '+ Cliente nova'], ...clis.map(c => [c.id, c.nome])] },
     { k: 'nova', rot: 'Nome da cliente nova', ph: 'Só se escolheu cliente nova', oculto: true },
     { k: 'tel', rot: 'Telefone da cliente nova', ph: '(51) 9...', oculto: true },
@@ -996,16 +997,47 @@ function formAgendamento(a) {
     if (cid === '__nova') { if (!v.nova) return 'Digite o nome da cliente nova.'; nova = { id: uid(), nome: v.nova, tel: v.tel, niver: v.niver, obs: '' }; cid = nova.id; }
     if (!cid) return 'Escolha a cliente.';
     const s = serv(v.serv);
-    const novo = { ...a, data: v.data, hora: v.hora, prof: v.prof, serv: v.serv, cli: cid, dur: s ? s.dur : 30, obs: v.obs, status: a.status || 'agendado' };
+    if (!s) return 'Escolha o serviço.';
+    if (!(+v.dur >= 5 && +v.dur <= 720)) return 'Informe a duração em minutos, de 5 a 720.';
+    const novo = { ...a, data: v.data, hora: v.hora, prof: v.prof, serv: v.serv, cli: cid, dur: Math.round(+v.dur), obs: v.obs, status: a.status || 'agendado' };
+    // duração combinada só para esta cliente: não muda quando o cadastro do serviço é salvo
+    if (novo.dur !== +s.dur) novo.durFixa = true; else delete novo.durFixa;
     if (!novo.id) novo.id = uid();
     if (!aceitaEncaixe(novo)) return 'Nada foi salvo. Escolha outro horário ou profissional.';
     if (nova) { db.clientes.push(nova); gerarCupons(); }
-    if (edit) Object.assign(db.ags.find(x => x.id === a.id), novo); else db.ags.push(novo);
+    if (edit) { const alvo = db.ags.find(x => x.id === a.id); Object.assign(alvo, novo); if (!novo.durFixa) delete alvo.durFixa; } else db.ags.push(novo);
     salvar(); diaAgenda = v.data; render(); toast(edit ? 'Agendamento atualizado' : 'Agendamento criado');
     const cc = cli(cid), agSalvo = db.ags.find(x=>x.id===novo.id);
     if (!edit && cc?.tel && agSalvo) { const zl=zapAg(cc,agSalvo,'new'); if(zl) window.open(zl,'_blank'); }
   });
-  buscaDeCliente([...document.querySelectorAll('.fundo')].pop());
+  const f = [...document.querySelectorAll('.fundo')].pop();
+  servicosDoAgendamento(f, a);
+  buscaDeCliente(f);
+}
+/* A lista mostra primeiro o que a profissional escolhida faz, e o dono acerta essa lista dali mesmo */
+function servicosDoAgendamento(f, a) {
+  const selP = f?.querySelector('[name=prof]'), selS = f?.querySelector('[name=serv]'), dur = f?.querySelector('[name=dur]');
+  if (!selP || !selS || !dur) return;
+  let escolheu = !!a.serv;
+  const lk = document.createElement('button'); lk.type = 'button'; lk.className = 'btn peq'; lk.dataset.edServs = '1';
+  lk.style.cssText = 'justify-self:start;align-self:end;white-space:normal;text-align:left';
+  dur.closest('label').after(lk);
+  const faz = (p, id) => !(p?.servs || []).length || p.servs.includes(id);
+  const op = s => `<option value="${esc(s.id)}">${esc(nomeItem(s))} · ${s.dur} min</option>`;
+  const nome = () => primeiroNome(prof(selP.value)?.nome || '').replace(/[^\p{L}]+$/u, '') || 'profissional';
+  const montar = () => {
+    const p = prof(selP.value), atual = selS.value, l = servsAZ(), dela = l.filter(s => faz(p, s.id)), outros = l.filter(s => !faz(p, s.id));
+    selS.innerHTML = outros.length ? `<optgroup label="Serviços de ${esc(nome())}">${dela.map(op).join('')}</optgroup><optgroup label="Outros serviços do salão">${outros.map(op).join('')}</optgroup>` : l.map(op).join('');
+    const manter = escolheu ? l.some(s => s.id === atual) : dela.some(s => s.id === atual);
+    selS.value = manter ? atual : (dela[0] || l[0])?.id || '';
+    if (selS.value !== atual) dur.value = serv(selS.value)?.dur ?? '';
+    lk.textContent = `Editar serviços de ${nome()}`;
+  };
+  montar();
+  dur.value = a.serv && a.dur ? a.dur : serv(selS.value)?.dur ?? '';
+  selP.addEventListener('change', montar);
+  selS.addEventListener('change', () => { escolheu = true; dur.value = serv(selS.value)?.dur ?? ''; });
+  lk.onclick = () => escolherServicos(selP.value, montar);
 }
 
 /* Campo de busca acima da lista de clientes: filtra por nome ou telefone, sem acento */
@@ -1414,7 +1446,7 @@ function msgCredenciais(p, r) {
 /* Serviços que cada profissional faz: o app dela mostra só esses. Lista vazia = todos. */
 const servsDe = p => (p.servs || []).filter(id => serv(id));
 const textoServs = p => (p.servs || []).length ? `${servsDe(p).length} de ${db.servicos.length}` : 'Todos';
-function escolherServicos(id) {
+function escolherServicos(id, depois) {
   const p = prof(id); if (!p) return;
   const todos = !(p.servs || []).length, faz = new Set(servsDe(p));
   const f = modal(`<h2>Serviços de ${esc(p.nome)}</h2>
@@ -1431,7 +1463,7 @@ function escolherServicos(id) {
     const l = cx.filter(c => c.checked).map(c => c.value);
     if (!l.length) { f.querySelector('#svErro').textContent = 'Marque pelo menos um serviço.'; return; }
     p.servs = l.length === cx.length ? [] : l;
-    salvar(); f.remove(); render(); toast('Salvo');
+    salvar(); f.remove(); render(); toast('Salvo'); if (depois) depois();
   };
 }
 /* O dono troca a própria senha: confere a atual, salva a nova e desconecta os outros aparelhos */
@@ -1594,7 +1626,7 @@ function editarCad(id) {
       { k: 'direto', rot: 'Atendimento próprio da profissional: depois de agendar, a cliente fala direto com ela no WhatsApp, e não com o salão. O site não cobra sinal.', tipo: 'check', cheio: true }
     ], s, v => { if (!v.nome || v.preco === '') return 'Preencha nome e preço.'; if (!v.dur) return 'Informe a duração.'; if (v.com === 0 || v.com === '') v.com = ''; else v.com = +v.com;
       // A duração nova vale também para os horários já marcados de hoje em diante
-      const mudar = id ? db.ags.filter(a => a.serv === id && a.data >= hoje() && ['agendado', 'pendente'].includes(a.status) && +a.dur !== +v.dur) : [];
+      const mudar = id ? db.ags.filter(a => a.serv === id && a.data >= hoje() && ['agendado', 'pendente'].includes(a.status) && !a.durFixa && +a.dur !== +v.dur) : [];
       mudar.forEach(a => { a.dur = v.dur; });
       gravar('servicos', v);
       if (mudar.length) toast(`Salvo. ${mudar.length} horário${mudar.length > 1 ? 's' : ''} já marcado${mudar.length > 1 ? 's' : ''} agora com ${v.dur} min`); }, excluir('servicos', 'este serviço'));
