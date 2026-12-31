@@ -220,6 +220,13 @@ function limparNome(nome) {
   return s.toLowerCase().split(' ').map((w, i) => (i && MIN.has(w)) ? w : w.replace(/^(\(?)(\p{L})/u, (m, p, l) => p + l.toUpperCase())).join(' ').replace(/\s*,\s*$/, '');
 }
 function linkZap(tel, msg) { const d = String(tel || '').replace(/\D/g, ''); if (d.length < 10) return ''; return 'https://wa.me/' + (d.length <= 11 ? '55' + d : d) + '?text=' + encodeURIComponent(msg); }
+/* Quem fala com a cliente é o salão: a profissional avisa o contato do salão (Quetlein), que confirma com a cliente */
+function zapSalao(texto) {
+  const c = dados?.salao?.contato || {}, so = t => String(t || '').replace(/\D/g, '').slice(-10);
+  if (!so(c.tel) || so(c.tel) === so(dados.perfil?.tel)) return ''; // sem contato, ou é ela mesma
+  return linkZap(c.tel, `Oi ${primeiro(c.nome) || 'equipe'}! Aqui é ${primeiro(dados.perfil?.nome)}. ${texto} Pode avisar a cliente?`);
+}
+const nomeContato = () => primeiro(dados?.salao?.contato?.nome) || 'o salão';
 function mascaraTel(v) { const d = v.replace(/\D/g, '').slice(0, 11); if (d.length <= 2) return d.length ? `(${d}` : ''; if (d.length <= 6) return `(${d.slice(0, 2)}) ${d.slice(2)}`; if (d.length <= 10) return `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`; return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`; }
 
 let sb, dados = null, aba = 'agenda', dia = hoje(), periodo = 'este', tAtualiza = null;
@@ -310,15 +317,12 @@ function cartao(a, comData) {
     <div class="meta">${esc(a.obs || 'O site não oferece esse horário.')}</div></div>
     <div class="acoes">${a.data >= hoje() ? `<button class="btn claro" data-desb="${esc(a.id)}">Desbloquear</button>` : ''}</div></div>`;
   const dt = new Date(a.data + 'T12:00');
-  const eu = primeiro(dados.perfil?.nome), ela = primeiro(a.cliente), quandoTxt = `${SEM_LONGO[dt.getDay()].toLowerCase()}, ${dataBR(a.data)} às ${a.hora}`;
+  const quandoTxt = `${SEM_LONGO[dt.getDay()].toLowerCase()}, ${dataBR(a.data)} às ${a.hora}`;
   const futuro = a.data >= hoje();
-  const msgConf = `Olá ${ela}! Aqui é a ${eu}, da Guria Dourada. Recebi seu pedido de ${limparNome(a.servico)} para ${quandoTxt}. Está confirmado! Te espero.`;
+  const z = zapSalao(`Confirmei o horário de ${a.cliente || 'uma cliente'}: ${limparNome(a.servico)}, ${quandoTxt}.`);
   const sinal = +a.sinal || 0, sinalFalta = sinal > 0 && !a.sinal_pago;
   const diaLembrete = a.status === 'agendado' && (a.data === hoje() || a.data === addDias(hoje(), 1));
   // o lembrete do dia sai do WhatsApp do salão, pelo painel do dono
-  const msgLivre = `Olá ${ela}! Aqui é a ${eu}, da Guria Dourada.`;
-  const z = linkZap(a.tel, msgConf), zLivre = linkZap(a.tel, msgLivre);
-  const temTel = !!zLivre;
   const PAG = { dinheiro: 'em dinheiro', pix: 'no Pix', debito: 'no débito', credito: 'no crédito' };
   const valor = a.pag ? `${brl(a.total ?? a.preco)} · Pago ${PAG[a.pag] || ''}` : `${a.preco ? brl(a.preco) : 'Sob avaliação'} · ${a.status === 'fechado' ? 'Pago' : 'A pagar'}`;
   return `<div class="at"><div class="h">${esc(a.hora)}<small>até ${fim}</small></div><div class="corpo">
@@ -328,7 +332,6 @@ function cartao(a, comData) {
     ${sinal ? `<div class="meta ${sinalFalta ? 'sinal-falta' : 'comissao'}">💰 Sinal ${brl(sinal)} · ${sinalFalta ? 'aguardando o Pix' : 'recebido'}</div>` : ''}
     ${diaLembrete && a.lembrete ? `<div class="meta">✓ Salão já avisou a cliente às ${esc(String(a.lembrete).slice(11, 16))}</div>` : ''}</div>
     <div class="acoes">${sinalFalta && futuro ? `<button class="btn claro" data-sinal="${esc(a.id)}">Sinal recebido</button>` : ''}${a.status === 'pendente' ? `<button class="btn" data-conf="${esc(a.id)}" data-zap="${esc(z)}" ${sinalFalta ? 'data-sem-sinal="1"' : ''}>Confirmar</button><button class="btn perigo" data-rec="${esc(a.id)}">Recusar</button>` : ''}
-      ${temTel ? `<a class="btn zap" href="${esc(zLivre)}" target="_blank" rel="noopener">WhatsApp</a>` : ''}
       ${futuro && a.status === 'agendado' ? `<button class="btn claro" data-rem="${esc(a.id)}">Remarcar</button>` : ''}
       ${futuro && a.status === 'agendado' ? `<button class="btn perigo" data-des="${esc(a.id)}">Desmarcar</button>` : ''}</div>
   </div>`;
@@ -352,7 +355,7 @@ function ligarCartoes(el) {
     const a = dados.agenda.find(x => x.id === b.dataset.des); if (!a) return;
     if (!confirm(`Desmarcar ${primeiro(a.cliente) || 'a cliente'} de ${quandoTexto(a.data, a.hora)}? O horário volta a ficar livre no site.`)) return;
     b.disabled = true;
-    const z = linkZap(a.tel, `Olá ${primeiro(a.cliente)}! Aqui é a ${primeiro(dados.perfil?.nome)}, da Guria Dourada. Precisei desmarcar seu horário de ${quandoTexto(a.data, a.hora)}. Me chama aqui para combinarmos um novo horário?`);
+    const z = zapSalao(`Precisei desmarcar ${a.cliente || 'uma cliente'}: ${limparNome(a.servico)}, ${quandoTexto(a.data, a.hora)}.`);
     const janela = z ? window.open('', '_blank') : null;
     const { error } = await sb.rpc('desmarcar_meu_horario', { p_id: a.id });
     if (error) { if (janela) janela.close(); toast(/Could not find/i.test(error.message) ? 'Função ainda não ativada no banco. Fale com o salão.' : error.message); b.disabled = false; return; }
@@ -371,8 +374,12 @@ function ligarCartoes(el) {
   el.querySelectorAll('[data-rec]').forEach(b => b.onclick = async () => {
     if (!confirm('Recusar este pedido? O horário volta a ficar livre no site.')) return;
     b.disabled = true;
+    const a = dados.agenda.find(x => x.id === b.dataset.rec);
+    const z = a ? zapSalao(`Não consigo atender o pedido de ${a.cliente || 'uma cliente'}: ${limparNome(a.servico)}, ${quandoTexto(a.data, a.hora)}.`) : '';
+    const janela = z ? window.open('', '_blank') : null;
     const { error } = await sb.rpc('responder_pedido', { p_id: b.dataset.rec, p_acao: 'recusar' });
-    if (error) { toast(error.message); b.disabled = false; return; }
+    if (error) { if (janela) janela.close(); toast(error.message); b.disabled = false; return; }
+    if (janela) janela.location = z;
     toast('Pedido recusado'); carregar(false);
   });
 }
@@ -426,7 +433,7 @@ function abrirRemarcar(a) {
       ${hs.length ? `<div class="horas">${hs.map(h => `<button class="hora ${h === hora ? 'on' : ''}" data-h="${h}">${h}</button>`).join('')}</div>` : '<div class="vazio">Sem horário livre neste diaR.</div>'}`
       : '<div class="vazio">Sem horário livre nos próximos 60 dias.</div>'}
       <div class="msg erro" id="remMsg"></div>
-      <div class="rodape"><button class="btn claro" data-fechar>Cancelar</button><button class="btn" id="remOk" ${hora ? '' : 'disabled'}>${a.tel ? 'Remarcar e avisar' : 'Remarcar'}</button></div></div>`;
+      <div class="rodape"><button class="btn claro" data-fechar>Cancelar</button><button class="btn" id="remOk" ${hora ? '' : 'disabled'}>Remarcar</button></div></div>`;
     f.querySelector('.dia.on')?.scrollIntoView({ inline: 'center', block: 'nearest' });
     f.querySelector('[data-fechar]').onclick = () => f.remove();
     f.querySelectorAll('.dia').forEach(b => b.onclick = () => { diaR = b.dataset.d; hora = null; desenhar(); });
@@ -437,13 +444,13 @@ function abrirRemarcar(a) {
       const novoDia = diaR, novaHora = hora; // valores travados: a folha não muda enquanto salva
       f.querySelector('.folha').style.pointerEvents = 'none';
       ok.disabled = true; ok.textContent = 'Salvando...';
-      const z = linkZap(a.tel, `Olá ${primeiro(a.cliente)}! Aqui é a ${primeiro(dados.perfil?.nome)}, da Guria Dourada. Seu horário de ${limparNome(a.servico)} foi remarcado para ${quandoTexto(novoDia, novaHora)}. Te espero!`);
+      const z = zapSalao(`Remarquei ${a.cliente || 'uma cliente'}: ${limparNome(a.servico)}, de ${quandoTexto(a.data, a.hora)} para ${quandoTexto(novoDia, novaHora)}.`);
       const janela = z ? window.open('', '_blank') : null;
       const { error } = await sb.rpc('remarcar_meu_horario', { p_id: a.id, p_data: novoDia, p_hora: novaHora });
       if (error) {
         if (janela) janela.close();
         f.querySelector('#remMsg').textContent = /Could not find/i.test(error.message) ? 'Função ainda não ativada no banco. Fale com o salão.' : error.message;
-        f.querySelector('.folha').style.pointerEvents = ''; ok.disabled = false; ok.textContent = a.tel ? 'Remarcar e avisar' : 'Remarcar'; return;
+        f.querySelector('.folha').style.pointerEvents = ''; ok.disabled = false; ok.textContent = 'Remarcar'; return;
       }
       if (janela) janela.location = z;
       f.remove(); toast('Horário remarcado'); dia = novoDia; carregar(false);
@@ -493,7 +500,7 @@ function faixaDias(f, alvo, valido, atual, aoEscolher) {
 /* + Agendar cliente: busca a cliente (ou cadastra), serviços, dia e horário livre dela */
 function abrirAgendar() {
   const st = { cli: null, nova: false, servs: [], dia: null, hora: null, buscaServ: '' };
-  const f = folha(`<h2>Agendar cliente</h2><p class="sub">Para quando a cliente marca com você pelo WhatsApp.</p>
+  const f = folha(`<h2>Agendar cliente</h2><p class="sub">Depois de salvar, abre o WhatsApp do salão para confirmar com a cliente.</p>
     <div class="secao"><label class="rot">Cliente</label><div id="agCli"></div></div>
     <div class="secao"><label class="rot">Serviços</label><input class="busca" id="agBuscaServ" type="search" placeholder="Buscar serviço" autocomplete="off"><div class="escolha" id="agServs"></div></div>
     <div class="secao"><label class="rot">Dia</label><div class="dias" id="agDias"></div></div>
@@ -578,11 +585,15 @@ function abrirAgendar() {
     const novaNome = st.nova ? f.querySelector('#agNome').value.trim() : '', novaTel = st.nova ? f.querySelector('#agTel').value.trim() : '';
     const diaF = st.dia, horaF = st.hora, servs = st.servs.map(x => x.id);
     f.querySelector('.folha').style.pointerEvents = 'none'; ok.disabled = true; ok.textContent = 'Salvando...';
+    const z = zapSalao(`Agendei ${st.cli?.nome || novaNome}: ${st.servs.map(x => limparNome(x.nome)).join(' + ')}, ${quandoTexto(diaF, horaF)}.`);
+    const janela = z ? window.open('', '_blank') : null;
     const { error } = await sb.rpc('agendar_pela_equipe', { p_cli: st.cli?.id || null, p_nome: novaNome, p_tel: novaTel, p_data: diaF, p_hora: horaF, p_servs: servs, ...(sit.com ? { p_encaixe: true } : {}) });
     if (error) {
+      if (janela) janela.close();
       f.querySelector('#agMsg').textContent = semFuncao(error);
       f.querySelector('.folha').style.pointerEvents = ''; botao(); return;
     }
+    if (janela) janela.location = z;
     f.remove(); toast('Cliente agendada'); dia = diaF; carregar(false);
   };
 }
@@ -644,7 +655,7 @@ function telaAgenda() {
 
 function telaPedidos() {
   const p = (dados.agenda || []).filter(a => a.status === 'pendente' && a.data >= hoje()), c = $('#conteudo');
-  c.innerHTML = `<h1>Pedidos do site</h1><p class="sub">${p.length ? 'Confirme e avise a cliente pelo WhatsApp.' : 'Nenhum pedido aguardando você.'}</p>
+  c.innerHTML = `<h1>Pedidos do site</h1><p class="sub">${p.length ? `Ao confirmar, abre o WhatsApp de ${esc(nomeContato())}, que avisa a cliente.` : 'Nenhum pedido aguardando você.'}</p>
     ${p.length ? `<div class="lista entra">${p.map(a => cartao(a, true)).join('')}</div>` : ''}`;
   ligarCartoes(c);
 }
