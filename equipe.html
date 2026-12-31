@@ -221,7 +221,8 @@ function limparNome(nome) {
 }
 function linkZap(tel, msg) { const d = String(tel || '').replace(/\D/g, ''); if (d.length < 10) return ''; return 'https://wa.me/' + (d.length <= 11 ? '55' + d : d) + '?text=' + encodeURIComponent(msg); }
 /* Quem fala com a cliente é o salão: a profissional avisa o contato do salão (Quetlein), que confirma com a cliente */
-function zapSalao(texto) {
+function zapSalao(texto, direto) {
+  if (direto) return ''; // atendimento próprio dela: a cliente já fala direto com ela
   const c = dados?.salao?.contato || {}, so = t => String(t || '').replace(/\D/g, '').slice(-10);
   if (!so(c.tel) || so(c.tel) === so(dados.perfil?.tel)) return ''; // sem contato, ou é ela mesma
   return linkZap(c.tel, `Oi ${primeiro(c.nome) || 'equipe'}! Aqui é ${primeiro(dados.perfil?.nome).replace(/[^\p{L}]+$/u, '')}. ${texto} Pode avisar a cliente?`);
@@ -319,7 +320,7 @@ function cartao(a, comData) {
   const dt = new Date(a.data + 'T12:00');
   const quandoTxt = `${SEM_LONGO[dt.getDay()].toLowerCase()}, ${dataBR(a.data)} às ${a.hora}`;
   const futuro = a.data >= hoje();
-  const z = zapSalao(`Confirmei o horário de ${a.cliente || 'uma cliente'}: ${limparNome(a.servico)}, ${quandoTxt}.`);
+  const z = zapSalao(`Confirmei o horário de ${a.cliente || 'uma cliente'}: ${limparNome(a.servico)}, ${quandoTxt}.`, a.direto === true);
   const sinal = +a.sinal || 0, sinalFalta = sinal > 0 && !a.sinal_pago;
   const diaLembrete = a.status === 'agendado' && (a.data === hoje() || a.data === addDias(hoje(), 1));
   // o lembrete do dia sai do WhatsApp do salão, pelo painel do dono
@@ -355,7 +356,7 @@ function ligarCartoes(el) {
     const a = dados.agenda.find(x => x.id === b.dataset.des); if (!a) return;
     if (!confirm(`Desmarcar ${primeiro(a.cliente) || 'a cliente'} de ${quandoTexto(a.data, a.hora)}? O horário volta a ficar livre no site.`)) return;
     b.disabled = true;
-    const z = zapSalao(`Precisei desmarcar ${a.cliente || 'uma cliente'}: ${limparNome(a.servico)}, ${quandoTexto(a.data, a.hora)}.`);
+    const z = zapSalao(`Precisei desmarcar ${a.cliente || 'uma cliente'}: ${limparNome(a.servico)}, ${quandoTexto(a.data, a.hora)}.`, a.direto === true);
     const janela = z ? window.open('', '_blank') : null;
     const { error } = await sb.rpc('desmarcar_meu_horario', { p_id: a.id });
     if (error) { if (janela) janela.close(); toast(/Could not find/i.test(error.message) ? 'Função ainda não ativada no banco. Fale com o salão.' : error.message); b.disabled = false; return; }
@@ -375,7 +376,7 @@ function ligarCartoes(el) {
     if (!confirm('Recusar este pedido? O horário volta a ficar livre no site.')) return;
     b.disabled = true;
     const a = dados.agenda.find(x => x.id === b.dataset.rec);
-    const z = a ? zapSalao(`Não consigo atender o pedido de ${a.cliente || 'uma cliente'}: ${limparNome(a.servico)}, ${quandoTexto(a.data, a.hora)}.`) : '';
+    const z = a ? zapSalao(`Não consigo atender o pedido de ${a.cliente || 'uma cliente'}: ${limparNome(a.servico)}, ${quandoTexto(a.data, a.hora)}.`, a.direto === true) : '';
     const janela = z ? window.open('', '_blank') : null;
     const { error } = await sb.rpc('responder_pedido', { p_id: b.dataset.rec, p_acao: 'recusar' });
     if (error) { if (janela) janela.close(); toast(error.message); b.disabled = false; return; }
@@ -444,7 +445,7 @@ function abrirRemarcar(a) {
       const novoDia = diaR, novaHora = hora; // valores travados: a folha não muda enquanto salva
       f.querySelector('.folha').style.pointerEvents = 'none';
       ok.disabled = true; ok.textContent = 'Salvando...';
-      const z = zapSalao(`Remarquei ${a.cliente || 'uma cliente'}: ${limparNome(a.servico)}, de ${quandoTexto(a.data, a.hora)} para ${quandoTexto(novoDia, novaHora)}.`);
+      const z = zapSalao(`Remarquei ${a.cliente || 'uma cliente'}: ${limparNome(a.servico)}, de ${quandoTexto(a.data, a.hora)} para ${quandoTexto(novoDia, novaHora)}.`, a.direto === true);
       const janela = z ? window.open('', '_blank') : null;
       const { error } = await sb.rpc('remarcar_meu_horario', { p_id: a.id, p_data: novoDia, p_hora: novaHora });
       if (error) {
@@ -585,7 +586,7 @@ function abrirAgendar() {
     const novaNome = st.nova ? f.querySelector('#agNome').value.trim() : '', novaTel = st.nova ? f.querySelector('#agTel').value.trim() : '';
     const diaF = st.dia, horaF = st.hora, servs = st.servs.map(x => x.id);
     f.querySelector('.folha').style.pointerEvents = 'none'; ok.disabled = true; ok.textContent = 'Salvando...';
-    const z = zapSalao(`Agendei ${st.cli?.nome || novaNome}: ${st.servs.map(x => limparNome(x.nome)).join(' + ')}, ${quandoTexto(diaF, horaF)}.`);
+    const z = zapSalao(`Agendei ${st.cli?.nome || novaNome}: ${st.servs.map(x => limparNome(x.nome)).join(' + ')}, ${quandoTexto(diaF, horaF)}.`, st.servs.every(x => x.direto === true));
     const janela = z ? window.open('', '_blank') : null;
     const { error } = await sb.rpc('agendar_pela_equipe', { p_cli: st.cli?.id || null, p_nome: novaNome, p_tel: novaTel, p_data: diaF, p_hora: horaF, p_servs: servs, ...(sit.com ? { p_encaixe: true } : {}) });
     if (error) {
