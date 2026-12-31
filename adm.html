@@ -1363,7 +1363,7 @@ function telaCadastros() {
     corpo = `<p class="sub">Na coluna <b>Serviços</b>, marque o que cada uma faz. O site só oferece a profissional nos serviços dela. "Todos" quer dizer que ela aparece em qualquer serviço.</p>${orfaos.length ? `<div class="painel" style="margin-bottom:16px"><b>Fora do site, porque nenhuma profissional está marcada:</b> ${orfaos.map(s => esc(nomeItem(s))).join(', ')}</div>` : ''}` + corpo;
   }
   if (abaCad === 'servicos') corpo = tabela(['Serviço', 'Preço', 'Duração', 'Comissão'],
-    servsAZ().map(s => [s.id, [esc(nomeItem(s)) + (s.sinal ? ' <span class="tag">sinal</span>' : ''), brl(s.preco), s.dur + ' min', s.com === '' || s.com == null ? 'Padrão da profissional' : s.com + '% para todas']]), 'Novo serviço');
+    servsAZ().map(s => [s.id, [esc(nomeItem(s)) + (s.sinal && !s.direto ? ' <span class="tag">sinal</span>' : '') + (s.direto ? ' <span class="tag">direto com a profissional</span>' : ''), brl(s.preco), s.dur + ' min', s.com === '' || s.com == null ? 'Padrão da profissional' : s.com + '% para todas']]), 'Novo serviço');
   if (abaCad === 'produtos') corpo = tabela(['Produto', 'Preço', 'Comissão'],
     prodsAZ().map(p => [p.id, [esc(nomeItem(p)), brl(p.preco), p.com === '' || p.com == null ? 'Padrão da profissional' : p.com + '% para todas']]), 'Novo produto');
   if (abaCad === 'salao') { const c = db.config; corpo = `<div class="painel"><p>Nome: <b>${esc(c.nome)}</b> (${esc(c.slogan)}) · Funcionamento: ${c.abre} às ${c.fecha} · Intervalo da agenda: ${c.intervalo} min</p>
@@ -1590,7 +1590,8 @@ function editarCad(id) {
     formulario(id ? 'Editar serviço' : 'Novo serviço', [
       { k: 'nome', rot: 'Nome', cheio: true }, { k: 'preco', rot: 'Preço (R$)', tipo: 'number', step: '0.01' }, { k: 'dur', rot: 'Duração (min)', tipo: 'number' },
       { k: 'com', rot: 'Comissão específica (%). Deixe vazio para usar o padrão de cada profissional', tipo: 'number', step: '0.5', cheio: true },
-      { k: 'sinal', rot: 'Exige sinal por Pix para reservar pelo site (porcentagem em Salão e taxas)', tipo: 'check', cheio: true }
+      { k: 'sinal', rot: 'Exige sinal por Pix para reservar pelo site (porcentagem em Salão e taxas)', tipo: 'check', cheio: true },
+      { k: 'direto', rot: 'Atendimento próprio da profissional: depois de agendar, a cliente fala direto com ela no WhatsApp, e não com o salão. O site não cobra sinal.', tipo: 'check', cheio: true }
     ], s, v => { if (!v.nome || v.preco === '') return 'Preencha nome e preço.'; if (!v.dur) return 'Informe a duração.'; if (v.com === 0 || v.com === '') v.com = ''; else v.com = +v.com;
       // A duração nova vale também para os horários já marcados de hoje em diante
       const mudar = id ? db.ags.filter(a => a.serv === id && a.data >= hoje() && ['agendado', 'pendente'].includes(a.status) && +a.dur !== +v.dur) : [];

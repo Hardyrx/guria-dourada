@@ -253,12 +253,13 @@ function categoria(nome) {
   if (/\bmega\b/.test(n)) return 'Mega Hair';
   if (/progressiv|alisa|botox/.test(n)) return 'Progressiva e Botox';
   if (/colora|mecha|luzes|balayage|tint/.test(n)) return 'Coloração';
-  if (/bronze|drenagem|massag|depila/.test(n)) return 'Corpo e Bronze';
+  if (/massag/.test(n)) return 'Massagem';
+  if (/bronze|drenagem|depila/.test(n)) return 'Corpo e Bronze';
   if (/manicure|pedicure|unha/.test(n)) return 'Unhas';
   if (/sobrancelha|c[ií]lio/.test(n)) return 'Sobrancelha e Cílios';
   return 'Tratamentos';
 }
-const ORDEM_CATS = ['Escovas', 'Cortes', 'Tratamentos', 'Progressiva e Botox', 'Coloração', 'Mega Hair', 'Corpo e Bronze', 'Unhas', 'Sobrancelha e Cílios'];
+const ORDEM_CATS = ['Escovas', 'Cortes', 'Tratamentos', 'Progressiva e Botox', 'Coloração', 'Mega Hair', 'Corpo e Bronze', 'Massagem', 'Unhas', 'Sobrancelha e Cílios'];
 
 /* ============ Estado ============ */
 let sb, cfg = {}, profs = [], servicos = [], ocupados = [];
